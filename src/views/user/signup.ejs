@@ -19,6 +19,9 @@
             <div class="col-md-12 signup-form">
                 <h2>Create Your Account</h2>
                 <p>Already have an account? <a href="/login">Sign In</a></p>
+                <% if (message) { %>
+                    <p class="text-danger" role="alert"><%= message %></p>
+                <% } %>
                 <form action="/register" method="post" onsubmit="return validateForm()">
                     <div class="mb-3">
                         <input type="text" class="form-control" id="firstName" name="firstName"

@@ -35,7 +35,6 @@ passport.use(
                 firstName: profile.name.givenName,
                 lastName: profile.name.familyName,
                 emailId: profile.emails[0].value,
-                password: '$2a$12$FYzFce3bSJMGKAsygjjAWuHH0k144LmvVA53XDsQOhdaxG7WHxoKW',
                 googleId: profile.id, 
                 isVerified: true
               }

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><%= page === 'contact' ? 'Contact Us' : 'About Us' %> | FemmeVogue</title>
+    <link rel="icon" type="image/png" href="/images/home/favicon.png">
+    <link rel="stylesheet" href="/vendor/bootstrap/css/bootstrap.min.css">
+    <link rel="stylesheet" href="/fonts/font-awesome-4.7.0/css/font-awesome.min.css">
+    <link rel="stylesheet" href="/fonts/iconic/css/material-design-iconic-font.min.css">
+    <link rel="stylesheet" href="/vendor/css-hamburgers/hamburgers.min.css">
+    <link rel="stylesheet" href="/vendor/animsition/css/animsition.min.css">
+    <link rel="stylesheet" href="/css/util.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <link rel="stylesheet" href="/css/user/information.css">
+</head>
+<body>
+    <%- include('partials/navbar') %>
+
+    <main class="information-page">
+        <div class="container">
+            <div class="information-card">
+                <% if (page === 'about') { %>
+                    <p class="information-eyebrow">GET TO KNOW US</p>
+                    <h1>About FemmeVogue</h1>
+                    <p>FemmeVogue is a place to explore women's clothing and find pieces that fit your style.</p>
+                    <p>Browse our collection of ethnic and western clothing, save your favourites, and discover something for your wardrobe.</p>
+                    <a class="information-button" href="/shop">Explore the collection</a>
+                <% } else { %>
+                    <p class="information-eyebrow">WE'RE HERE TO HELP</p>
+                    <h1>Contact us</h1>
+                    <p>Have a question about a product or an order? Get in touch with us by email.</p>
+                    <div class="contact-details">
+                        <h2>Email</h2>
+                        <a href="mailto:<%= contactEmail %>"><%= contactEmail %></a>
+                    </div>
+                    <a class="information-button" href="mailto:<%= contactEmail %>">Send an email</a>
+                <% } %>
+            </div>
+        </div>
+    </main>
+
+    <%- include('partials/footer') %>
+    <script src="/vendor/jquery/jquery-3.2.1.min.js"></script>
+    <script src="/vendor/animsition/js/animsition.min.js"></script>
+    <script src="/js/main.js"></script>
+</body>
+</html>

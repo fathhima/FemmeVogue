@@ -1,0 +1,15 @@
+.cart-count-link { position: relative; }
+.cart-count-badge {
+  position: absolute;
+  top: -6px;
+  right: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #717fe0;
+  color: #fff;
+  text-align: center;
+  font: 11px/18px Poppins-Regular, sans-serif;
+}
+.cart-count-badge[hidden] { display: none; }

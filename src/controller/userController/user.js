@@ -2,12 +2,16 @@ const User = require("../../models/user");
 const Otp = require("../../models/otp");
 const { validateSignUpData } = require("../../utils/validation");
 const bcrypt = require("bcrypt");
+const { randomInt } = require("crypto");
+const validator = require("validator");
+const { hasLocalPassword } = require('../../utils/localPassword');
 const nodemailer = require("nodemailer");
 const products = require("../../models/products");
 const categories = require("../../models/categories");
 const productVariant = require('../../models/productVarients')
 const { calculateFinalPrice, getApplicableOffers } = require('../../utils/offer')
 const { BCRYPT_SALT_ROUNDS } = require('../../config/constants');
+const { matchesPriceRanges, sortCatalog } = require('../../utils/catalog');
 const OTP_EXPIRATION_MS = 60 * 1000;
 
 let transporter = nodemailer.createTransport({
@@ -132,7 +136,7 @@ const login = async (req, res) => {
         .status(400)
         .render("user/login", { message: "account is not verified" });
     }
-    const isPasswordValid = await bcrypt.compare(password, user.password);
+    const isPasswordValid = typeof password === 'string' && hasLocalPassword(user) && await bcrypt.compare(password, user.password);
     if (isPasswordValid) {
       req.session.user = user;
       res.redirect("/");
@@ -160,27 +164,29 @@ const register = async (req, res) => {
   try {
     validateSignUpData(req);
     const { firstName, lastName, emailId, password } = req.body;
-    const existingUser = await User.findOne({
-      emailId: emailId,
-      isVerified: true,
-    });
-    if (existingUser) {
-      res.send(400).render("user/register", { message: "user already exists" });
+    const existingUser = await User.findOne({ emailId: emailId.trim().toLowerCase() });
+    if (existingUser && (existingUser.isVerified || existingUser.isBlocked || !hasLocalPassword(existingUser) || !(await bcrypt.compare(password, existingUser.password)))) {
+      return res.status(409).render("user/signup", { message: "An account with this email already exists. Please sign in." });
     }
-    const passwordHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
-    const user = new User({
-      firstName,
-      lastName,
-      emailId,
-      password: passwordHash,
-      isVerified: false,
-    });
-    await user.save();
-    await otp(user._id, user.emailId);
+    let user = existingUser;
+    if (!user) {
+      const passwordHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
+      user = new User({ firstName, lastName, emailId, password: passwordHash, isVerified: false });
+      await user.save();
+    }
     req.session.emailId = user.emailId;
     req.session.userId = user._id;
+    try {
+      await otp(user._id, user.emailId);
+    } catch (error) {
+      console.error('Verification email could not be sent:', error.code || error.message);
+      return res.status(503).render('user/otp', { message: 'We could not send your verification code. Please try resending it.' });
+    }
     return res.redirect("/otp");
   } catch (err) {
+    if (err.code === 11000 && err.keyPattern?.emailId) {
+      return res.status(409).render("user/signup", { message: "An account with this email already exists. Please sign in." });
+    }
     console.log(err.message);
     res.status(400).send("something went wrong");
   }
@@ -196,8 +202,7 @@ const loadOtp = async (req, res) => {
 };
 
 const otp = async (_id, emailId) => {
-  try {
-    const otp = `${Math.floor(1000 + Math.random() * 9000)}`;
+    const otp = `${randomInt(1000, 10000)}`;
     const mailOptions = {
       from: process.env.EMAIL,
       to: emailId,
@@ -205,17 +210,12 @@ const otp = async (_id, emailId) => {
       html: `<p> Enter ${otp} to verify your email address </p>`,
     };
     const otpHash = await bcrypt.hash(otp, BCRYPT_SALT_ROUNDS);
-    const newOtp = await new Otp({
-      userId: _id,
-      otp: otpHash,
-      expiresAt: new Date(Date.now() + OTP_EXPIRATION_MS),
-    });
-    await newOtp.save();
+    await Otp.findOneAndUpdate(
+      { userId: _id, purpose: 'signup' },
+      { otp: otpHash, purpose: 'signup', expiresAt: new Date(Date.now() + OTP_EXPIRATION_MS) },
+      { upsert: true, runValidators: true }
+    );
     await transporter.sendMail(mailOptions);
-  } catch (err) {
-    console.error(err);
-    return res.status(400).send("otp verfication failed");
-  }
 };
 
 const verifyOtp = async (req, res) => {
@@ -225,18 +225,18 @@ const verifyOtp = async (req, res) => {
 
     const userId = req.session.userId;
 
-    const checkOtp = await Otp.findOne({ userId: userId });
-    if (!checkOtp) {
+    const checkOtp = await Otp.findOne({ userId: userId, purpose: 'signup' });
+    if (!checkOtp || !checkOtp.expiresAt || checkOtp.expiresAt <= new Date()) {
       return res
         .status(400)
-        .render("user/otp", { message: "no otp found for this user" });
+        .render("user/otp", { message: "Your code has expired. Please request a new one." });
     }
     const isMatch = await bcrypt.compare(otp, checkOtp.otp);
     if (!isMatch) {
       return res.status(400).render("user/otp", { message: "invalid otp" });
     }
     await User.findByIdAndUpdate(userId, { isVerified: true });
-    await Otp.deleteOne({ userId: userId });
+    await Otp.deleteOne({ userId: userId, purpose: 'signup' });
     const user = await User.findById(userId);
     if (!user) {
       throw new Error("user not found after verification");
@@ -267,28 +267,13 @@ const resendOtp = async (req, res) => {
       return res.render("user/otp", { message: "user is already verified" });
     }
 
-    await Otp.deleteOne({ userId: userId });
-
-    const otp = `${Math.floor(1000 + Math.random() * 9000)}`;
-    const otpHash = await bcrypt.hash(otp, BCRYPT_SALT_ROUNDS);
-    await Otp.findOneAndUpdate(
-      { userId: userId },
-      { otp: otpHash },
-      { upsert: true }
-    );
-    const mailOptions = {
-      from: process.env.EMAIL,
-      to: emailId,
-      subject: "verify your email",
-      html: `<p> Enter ${otp} to verify your email address </p>`,
-    };
-    await transporter.sendMail(mailOptions);
-    return res.render("user/otp", { message: "Otp resended successfully" });
+    await otp(userId, emailId);
+    return res.render("user/otp", { message: "A new verification code has been sent." });
   } catch (err) {
-    console.error(err);
+    console.error('Verification email could not be sent:', err.code || err.message);
     return res
-      .status(400)
-      .render("user/otp", { message: "Something went wrong" });
+      .status(503)
+      .render("user/otp", { message: "We could not send your verification code. Please try again later." });
   }
 };
 
@@ -301,320 +286,165 @@ const loadForgotPassword = async (req, res) => {
   }
 };
 
+const RESET_VERIFIED_MS = 10 * 60 * 1000;
+const MAX_RESET_ATTEMPTS = 5;
+
+const renderResetOtp = (res, flow, message, status = 200) =>
+  res.status(status).render('user/reset-otp', { message, emailId: flow.emailId });
+
+const sendResetOtp = async (flow) => {
+  const code = String(randomInt(1000, 10000));
+  const otpHash = await bcrypt.hash(code, BCRYPT_SALT_ROUNDS);
+  await Otp.findOneAndUpdate(
+    { userId: flow.userId, purpose: 'password-reset' },
+    { otp: otpHash, purpose: 'password-reset', expiresAt: new Date(Date.now() + OTP_EXPIRATION_MS) },
+    { upsert: true, runValidators: true }
+  );
+  await transporter.sendMail({
+    from: process.env.EMAIL,
+    to: flow.emailId,
+    subject: 'Password reset code',
+    html: `<p>Enter ${code} to reset your password.</p>`,
+  });
+};
+
 const forgotPassword = async (req, res) => {
   try {
-    const { emailId } = req.body;
-    const user = await User.findOne({ emailId: emailId });
-    if (!user) {
-      return res
-        .status(400)
-        .render("user/forgot-password", { message: "user not found" });
+    const emailId = typeof req.body.emailId === 'string' ? req.body.emailId.trim().toLowerCase() : '';
+    const user = await User.findOne({ emailId });
+    if (!user) return res.status(400).render('user/forgot-password', { message: 'User not found.' });
+    if (req.session.user && String(req.session.user._id) !== String(user._id)) {
+      return res.status(403).render('user/forgot-password', { message: 'Use the email address associated with your account.' });
     }
-    const otp = `${Math.floor(1000 + Math.random() * 9000)}`;
-    const otpHash = await bcrypt.hash(otp, BCRYPT_SALT_ROUNDS);
-    await Otp.findOneAndUpdate(
-      { userId: user._id },
-      { otp: otpHash },
-      { upsert: true, new: true }
-    );
-    const mailOptions = {
-      from: process.env.EMAIL,
-      to: emailId,
-      subject: "verify your email",
-      html: `<p> Enter ${otp} to verify your email address </p>`,
-    };
-    await transporter.sendMail(mailOptions);
-    req.session.userId = user._id;
-    res.render("user/reset-otp", { message: "",emailId:emailId });
+    const flow = { userId: user._id, emailId: user.emailId, attempts: 0 };
+    await sendResetOtp(flow);
+    req.session.resetFlow = flow;
+    return renderResetOtp(res, flow, '');
   } catch (err) {
-    console.error(err);
-    return res
-      .status(400)
-      .render("user/forgot-password", { message: "something wrong" });
+    console.error('Password reset email could not be sent:', err.code || err.message);
+    return res.status(503).render('user/forgot-password', { message: 'Could not send a reset code. Please try again later.' });
   }
 };
 
 const resetOtpVerify = async (req, res) => {
+  const flow = req.session.resetFlow;
   try {
-    const { otp1, otp2, otp3, otp4 } = req.body;
-    const otp = `${otp1}${otp2}${otp3}${otp4}`;
-
-    const userId = req.session.userId;
-
-    const checkOtp = await Otp.findOne({ userId: userId });
-    if (!checkOtp) {
-      return res
-        .status(400)
-        .render("user/otp", { message: "no otp found for this user" });
+    if (flow.attempts >= MAX_RESET_ATTEMPTS) {
+      return renderResetOtp(res, flow, 'Too many attempts. Start the password reset again.', 429);
     }
-    const isMatch = await bcrypt.compare(otp, checkOtp.otp);
-    if (!isMatch) {
-      return res.status(400).render("user/otp", { message: "invalid otp" });
+    const code = [req.body.otp1, req.body.otp2, req.body.otp3, req.body.otp4].join('');
+    const record = await Otp.findOne({ userId: flow.userId, purpose: 'password-reset' });
+    if (!record || !record.expiresAt || record.expiresAt <= new Date()) {
+      return renderResetOtp(res, flow, 'Your code has expired. Please request a new one.', 400);
     }
-    res.render("user/reset-password");
+    if (!/^\d{4}$/.test(code) || !(await bcrypt.compare(code, record.otp))) {
+      flow.attempts += 1;
+      return renderResetOtp(res, flow, 'Invalid code. Please try again.', 400);
+    }
+    const consumed = await Otp.findOneAndDelete({ _id: record._id, purpose: 'password-reset', expiresAt: { $gt: new Date() } });
+    if (!consumed) return renderResetOtp(res, flow, 'This code has expired or was already used. Request a new one.', 400);
+    flow.verifiedUntil = Date.now() + RESET_VERIFIED_MS;
+    return res.render('user/reset-password', { message: '' });
   } catch (err) {
-    console.error(err);
-    return res
-      .status(400)
-      .render("user/reset-otp", { message: "something wrong" });
+    console.error('Password reset verification failed:', err.code || err.message);
+    return renderResetOtp(res, flow, 'Could not verify the code. Please try again.', 500);
   }
 };
 
 const resetOtpResend = async (req, res) => {
+  const flow = req.session.resetFlow;
   try {
-    const userId = req.session.userId;
-    if (!userId) {
-      return res.status(400).render("user/reset-otp", {
-        message: "Session expired, please start the password reset process again",
-      });
-    }
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).render("user/reset-otp", { message: "User not found" });
-    }
-    const otp = `${Math.floor(1000 + Math.random() * 9000)}`;
-    const otpHash = await bcrypt.hash(otp, BCRYPT_SALT_ROUNDS);
-    await Otp.findOneAndUpdate(
-      { userId: userId },
-      { otp: otpHash },
-      { upsert: true, new: true }
-    );
-    const mailOptions = {
-      from: process.env.EMAIL,
-      to: user.emailId,
-      subject: "Password Reset OTP",
-      html: `<p>Enter ${otp} to reset your password</p>`,
-    };
-    await transporter.sendMail(mailOptions);
-    return res.render("user/reset-otp", { message: "New OTP sent successfully" });
+    if (flow.attempts >= MAX_RESET_ATTEMPTS) return renderResetOtp(res, flow, 'Too many attempts. Start the password reset again.', 429);
+    delete flow.verifiedUntil;
+    await sendResetOtp(flow);
+    return renderResetOtp(res, flow, 'A new code has been sent.');
   } catch (err) {
-    console.error(err);
-    return res
-      .status(400)
-      .render("user/reset-otp", { message: "something wrong" });
+    console.error('Password reset email could not be sent:', err.code || err.message);
+    return renderResetOtp(res, flow, 'Could not send a new code. Please try again later.', 503);
   }
+};
+
+const hasVerifiedReset = (req) => {
+  const flow = req.session.resetFlow;
+  return flow && flow.verifiedUntil && Date.now() < flow.verifiedUntil;
 };
 
 const loadResetPassword = async (req, res) => {
+  if (!hasVerifiedReset(req)) return res.redirect('/login/forgot-password');
+  return res.render('user/reset-password', { message: '' });
+};
+
+const resetPassword = async (req, res) => {
+  if (!hasVerifiedReset(req)) return res.redirect('/login/forgot-password');
   try {
-    res.render("user/reset-password",{ message: "" });
+    const { newPassword, confirmPassword } = req.body;
+    if (typeof newPassword !== 'string' || !validator.isStrongPassword(newPassword) || newPassword !== confirmPassword) {
+      return res.status(400).render('user/reset-password', { message: 'Enter matching strong passwords.' });
+    }
+    const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
+    const updated = await User.findByIdAndUpdate(req.session.resetFlow.userId, { password: hashedPassword });
+    if (!updated) throw new Error('User not found');
+    delete req.session.resetFlow;
+    if (req.session.user) return res.redirect('/profile');
+    return res.render('user/login', { message: 'Password successfully reset. Please log in.' });
   } catch (err) {
-    console.error(err);
-    return res.status(400).send("something wrong");
+    console.error('Password reset failed:', err.code || err.message);
+    return res.status(500).render('user/reset-password', { message: 'Could not reset your password. Please try again.' });
   }
 };
 
-const resetPassword = async(req,res) => {
-  try{
-    const {newPassword} = req.body
-    const userId = req.session.userId
-    if(!userId) {
-      return res.render("user/reset-password", {
-        message: "session expired, please sign up again",
-      });
-    }
-    const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
-    await User.findByIdAndUpdate(userId,{password: hashedPassword})
-    await Otp.deleteOne({userId:userId})
-    req.session.userId = undefined;
-    res.render('user/login',{message:"Password successfully reset. Please log in."})
-  } catch (err) {
-    console.error(err);
-    return res
-      .status(400)
-      .render("user/reset-password", { message: "something wrong" });
-  }
-}
-
 const shop = async (req, res) => {
   try {
-    const {
-        search,
-        category,
-        brands,
-        priceRange,
-        sort = '',
-        page = 1,
-        limit = 12
-    } = req.query;
-
-    let query = { isDeleted: false };
-    let sortOption = {};
-
-    if (search) {
-        const searchRegex = new RegExp(search.trim(), 'i');
-        query.$or = [
-            { brandName: searchRegex },
-            { 'category.name': searchRegex }
-        ];
+    const { search = '', category = '', brands = '', priceRange = '', sort = '' } = req.query;
+    const pageSize = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 12, 1), 50);
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const query = { isDeleted: false };
+    const split = value => typeof value === 'string' && value ? value.split(',').map(item => item.trim()).filter(Boolean) : [];
+    if (typeof search === 'string' && search.trim()) {
+      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pattern = new RegExp(escaped, 'i');
+      const matchingCategories = await categories.find({ name: pattern }).select('_id').lean();
+      query.$or = [{ brandName: pattern }, { category: { $in: matchingCategories.map(item => item._id) } }];
     }
-
-    if (category) {
-      const categoryArray = category.split(',').map(cat => cat.trim());
-  
-      // Fetch ObjectIds from the categories collection
-      const categoryIds = await categories
-          .find({ name: { $in: categoryArray } })
-          .select('_id')
-          .lean();
-  
-      query.category = { $in: categoryIds.map(cat => cat._id) };
-  }
-  
-    if (brands) {
-        const brandArray = brands.split(',').map(brand => brand.trim());
-        query.brandName = { $in: brandArray };
+    const categoryNames = split(category);
+    if (categoryNames.length) {
+      const selected = await categories.find({ name: { $in: categoryNames } }).select('_id').lean();
+      query.category = { $in: selected.map(item => item._id) };
     }
+    const selectedBrands = split(brands);
+    if (selectedBrands.length) query.brandName = { $in: selectedBrands };
 
-    if (priceRange) {
-      const ranges = priceRange.split(',');
-      const priceQuery = await Promise.all(ranges.map(async (range) => {
-          if (range === '5000+') {
-              const variantIds = await productVariant.find({ price: { $gte: 5000 } }).select('_id');
-              return { variants: { $in: variantIds } };
-          }
-          const [min, max] = range.split('-').map(Number);
-          const variantIds = await productVariant.find({ 
-              price: { 
-                  $gte: min, 
-                  $lte: max 
-              }
-          }).select('_id');
-          return { variants: { $in: variantIds } };
-      }));
-  
-      query = {
-          ...query,
-          $or: [...(query.$or || []), ...priceQuery]
-      };
-  }
-
-    switch (sort) {
-        case 'price-low':
-            sortOption = { 'variants.price': 1 };
-            break;
-        case 'price-high':
-            sortOption = { 'variants.price': -1 };
-            break;
-        case 'a-z':
-            sortOption = { brandName: 1 };
-            break;
-        case 'z-a':
-            sortOption = { brandName: -1 };
-            break;
-        case 'new':
-            sortOption = { createdAt: -1 };
-            break;
-        case 'popularity':
-            sortOption = { soldCount: -1 };
-            break;
-        default:
-            sortOption = { createdAt: -1 };
-    }
-
-    const skip = (parseInt(page) - 1) * parseInt(limit);
-
-    const [Products, totalCount] = await Promise.all([
-        products.find(query)
-            .populate({
-                path: 'category',
-                select: 'name'
-            })
-            .populate({
-                path: 'variants',
-                select: 'price stock'
-            })
-            .sort(sortOption)
-            .skip(skip)
-            .limit(parseInt(limit))
-            .lean(), 
-        products.countDocuments(query)
+    // Variant prices and offers determine the displayed price, so price filtering
+    // and sorting must happen before pagination, after those prices are calculated.
+    const [items, Categories, Brands] = await Promise.all([
+      products.find(query).populate('category', 'name').populate({ path: 'variants', match: { isDeleted: false }, select: 'price stock' }).lean(),
+      categories.aggregate([
+        { $match: { isDeleted: false } }, { $sort: { name: 1 } },
+        { $lookup: { from: 'products', localField: '_id', foreignField: 'category', as: 'products' } },
+        { $project: { name: 1, productCount: { $size: '$products' } } }
+      ]),
+      products.distinct('brandName', { isDeleted: false })
     ]);
-
-    const processedProducts = await Promise.all(Products.map(async (product) => {
-        const variant = product.variants[0]?.price;
-        if (!variant) {
-            return {
-                ...product,
-                finalPrice: 0,
-                originalPrice: 0,
-                hasOffer: false,
-                discountAmount: 0
-            };
-        }
-
-        const priceInfo = await calculateFinalPrice(product, variant);
-        return {
-            ...product,
-            ...priceInfo,
-            image: product.image || [], 
-            category: {
-                ...product.category,
-                name: product.category?.name || 'Uncategorized'
-            }
-        };
+    let processed = await Promise.all(items.filter(item => item.category).map(async item => {
+      const variant = item.variants[0];
+      const price = variant ? await calculateFinalPrice(item, variant) : { originalPrice: null, finalPrice: null, discountAmount: 0, hasOffer: false };
+      return { ...item, ...price, image: item.image || [] };
     }));
-
-    const Categories = await categories.aggregate([
-        { $match: { isDeleted: false } },
-        { $sort: { name: 1 } },
-        {
-            $lookup: {
-                from: 'products',
-                localField: '_id',
-                foreignField: 'category',
-                as: 'products'
-            }
-        },
-        {
-            $project: {
-                name: 1,
-                productCount: { $size: '$products' }
-            }
-        }
-    ]);
-
-    const paginationData = {
-        currentPage: parseInt(page),
-        totalPages: Math.ceil(totalCount / parseInt(limit)),
-        totalProducts: totalCount,
-        hasNextPage: skip + processedProducts.length < totalCount,
-        hasPrevPage: page > 1
-    };
-
-    if (req.xhr) {
-        return res.json({
-            success: true,
-            Products: processedProducts,
-            pagination: paginationData,
-            Categories
-        });
-    }
-
-    return res.render("user/shop", {
-        Products: processedProducts,
-        Categories,
-        user: req.session.user,
-        currentPage: paginationData.currentPage,
-        totalPages: paginationData.totalPages,
-        query: req.query 
-    });
-
-} catch (error) {
+    const ranges = split(priceRange);
+    if (ranges.length) processed = processed.filter(item => matchesPriceRanges(item.finalPrice, ranges));
+    sortCatalog(processed, sort);
+    const totalCount = processed.length;
+    const totalPages = Math.ceil(totalCount / pageSize);
+    const currentPage = Math.min(page, Math.max(totalPages, 1));
+    const Products = processed.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    const pagination = { currentPage, totalPages, totalProducts: totalCount, hasNextPage: currentPage < totalPages, hasPrevPage: currentPage > 1 };
+    if (req.xhr) return res.json({ success: true, Products, pagination, Categories });
+    return res.render('user/shop', { Products, Categories, Brands: Brands.sort(), user: req.session.user, currentPage, totalPages, query: req.query });
+  } catch (error) {
     console.error('Shop Controller Error:', error);
-    
-    if (req.xhr) {
-        return res.status(500).json({
-            success: false,
-            error: "An error occurred while fetching products"
-        });
-    }
-    
-    return res.status(500).render("error", {
-        message: "An error occurred while loading the shop",
-        error: process.env.NODE_ENV === 'development' ? error : {}
-    });
-}
+    if (req.xhr) return res.status(500).json({ success: false, error: 'An error occurred while fetching products' });
+    return res.status(500).render('error', { message: 'An error occurred while loading the shop', error: process.env.NODE_ENV === 'development' ? error : {} });
+  }
 };
 
 const addToWishlist = async (req, res) => {
@@ -705,11 +535,15 @@ const detail = async (req, res) => {
     const uniqueColors = [...new Set(product.variants.map(variant => variant.color))];
 
     // Find related products
-    const relatedProducts = await products.find({
-      category: product.category,
+    const related = await products.find({
+      category: product.category._id,
       _id: { $ne: productId },
       isDeleted: false
-    }).limit(4);
+    }).populate('category').populate({ path: 'variants', match: { isDeleted: false } }).limit(4).lean();
+    const relatedProducts = await Promise.all(related.map(async (item) => {
+      const variant = item.variants[0];
+      return { ...item, ...(variant ? await calculateFinalPrice(item, variant) : { finalPrice: null }) };
+    }));
 
     // Get applicable offers for the product
     const offers = await getApplicableOffers(product, product.category);

@@ -55,7 +55,7 @@
                             <label class="checkbox-label">
                                 <input type="checkbox" name="category" value="<%= category.name %>">
                                 <%= category.name %>
-                                <% const count = Products.filter(p => p.category.name === category.name).length %>
+                                <% const count = category.productCount %>
                                 <span class="count">(<%= count %>)</span>
                             </label>
                         <% }) %>
@@ -67,15 +67,11 @@
                     <h3 class="filter-title">Brands</h3>
                     <input type="text" class="brand-search" placeholder="Search brands..." id="brandSearch">
                     <div class="brand-list checkbox-group" style="padding-right: 10px;">
-                        <% const uniqueBrands=[...new Set(Products.map(p=> p.brandName))].sort() %>
+                        <% const uniqueBrands=Brands %>
                             <% uniqueBrands.forEach(brand=> { %>
                                 <label class="checkbox-label">
                                     <input type="checkbox" name="brand" value="<%= brand %>">
                                     <%= brand %>
-                                        <% <!--Count products for each brand-->
-                                            const count = Products.filter(p => p.brandName === brand).length
-                                            %>
-                                            <span class="count">(<%= count %>)</span>
                                 </label>
                                 <% }) %>
                     </div>
@@ -164,7 +160,9 @@
                                     </p>
                                     <div class="price-wishlist">
                                         <div class="price-container">
-                                            <% if (product.hasOffer) { %>
+                                            <% if (product.finalPrice == null) { %>
+                                                <p class="card-price">Price unavailable</p>
+                                            <% } else if (product.hasOffer) { %>
                                                 <p class="card-price">
                                                     Rs. <%= Math.floor(product.finalPrice) %>
                                                         <span class="original-price">Rs. <%=
@@ -189,6 +187,11 @@
                         </div>
                         <% }); %>
                 </div>
+                <nav aria-label="Product pages" class="d-flex justify-content-center align-items-center p-t-30 p-b-30">
+                    <button type="button" id="previousPage" class="btn btn-outline-secondary mr-3" <%= currentPage <= 1 ? 'disabled' : '' %>>Previous</button>
+                    <span id="pageLabel">Page <%= currentPage %> of <%= Math.max(totalPages, 1) %></span>
+                    <button type="button" id="nextPage" class="btn btn-outline-secondary ml-3" <%= currentPage >= totalPages ? 'disabled' : '' %>>Next</button>
+                </nav>
             </main>
         </div>
 
@@ -206,6 +209,10 @@
                 const brandSearch = document.getElementById('brandSearch');
                 const sortSelect = document.getElementById('sortSelect');
                 const activeFilters = document.getElementById('activeFilters');
+                const previousPage = document.getElementById('previousPage');
+                const nextPage = document.getElementById('nextPage');
+                const pageLabel = document.getElementById('pageLabel');
+                let latestRequest = 0;
 
                 let currentFilters = {
                     search: '',
@@ -251,6 +258,7 @@
 
                 // Fetch products with filters using axios
                 async function fetchProducts(showLoader = true) {
+                    const requestId = ++latestRequest;
                     if (showLoader) {
                         productsGrid.innerHTML = '<div class="loader">Loading...</div>';
                     }
@@ -274,9 +282,15 @@
                         console.log(response.data)
 
                         const data = response.data;
+                        if (requestId !== latestRequest) return;
                         updateProductsGrid(data.Products);
+                        currentFilters.page = data.pagination.currentPage;
+                        previousPage.disabled = !data.pagination.hasPrevPage;
+                        nextPage.disabled = !data.pagination.hasNextPage;
+                        pageLabel.textContent = `Page ${data.pagination.currentPage} of ${Math.max(data.pagination.totalPages, 1)}`;
                         updateURL();
                     } catch (error) {
+                        if (requestId !== latestRequest) return;
                         console.error('Error fetching products:', error);
                         productsGrid.innerHTML = '<div class="error">Error loading products. Please try again.</div>';
                     }
@@ -297,7 +311,7 @@
                         <p class="card-description">${product.description}</p>
                         <div class="price-wishlist">
                             <div class="price-container">
-                                ${product.hasOffer ? `
+                                ${product.finalPrice == null ? '<p class="card-price">Price unavailable</p>' : product.hasOffer ? `
                                     <p class="card-price">
                                         Rs. ${Math.floor(product.finalPrice)}
                                         <span class="original-price">Rs. ${Math.floor(product.originalPrice)}</span>
@@ -327,15 +341,15 @@
                     }
 
                     currentFilters.category.forEach(category => {
-                        addFilterTag('Category: ' + category, 'category-' + category);
+                        addFilterTag('Category: ' + category, 'category', category);
                     });
 
                     currentFilters.brands.forEach(brand => {
-                        addFilterTag('Brand: ' + brand, 'brand-' + brand);
+                        addFilterTag('Brand: ' + brand, 'brand', brand);
                     });
 
                     currentFilters.priceRange.forEach(range => {
-                        addFilterTag('Price: ' + formatPriceRange(range), 'price-' + range);
+                        addFilterTag('Price: ' + formatPriceRange(range), 'price', range);
                     });
 
                     // Show/hide clear all button
@@ -359,35 +373,37 @@
                 }
 
                 // Add filter tag
-                function addFilterTag(text, id) {
+                function addFilterTag(text, type, value) {
                     const tag = document.createElement('div');
                     tag.className = 'filter-tag';
-                    tag.innerHTML = `
-            ${text}
-            <button onclick="removeFilter('${id}')">&times;</button>
-        `;
+                    tag.append(document.createTextNode(text + ' '));
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.textContent = '×';
+                    button.setAttribute('aria-label', `Remove ${text} filter`);
+                    button.addEventListener('click', () => removeFilter(type, value));
+                    tag.appendChild(button);
                     activeFilters.appendChild(tag);
                 }
 
                 // Remove filter
-                window.removeFilter = function (filterId) {
-                    if (filterId === 'search') {
+                function removeFilter(type, value) {
+                    if (type === 'search') {
                         currentFilters.search = '';
                         productSearch.value = '';
                     } else {
-                        const [type, value] = filterId.split('-');
-                        const filterKey = type + 's';
+                        const filterKey = { category: 'category', brand: 'brands', price: 'priceRange' }[type];
                         currentFilters[filterKey] = currentFilters[filterKey].filter(item => item !== value);
 
                         // Uncheck corresponding checkbox
-                        const checkbox = document.querySelector(`input[name="${type}"][value="${value}"]`);
+                        const checkbox = [...document.querySelectorAll(`input[name="${type}"]`)].find(input => input.value === value);
                         if (checkbox) checkbox.checked = false;
                     }
 
                     currentFilters.page = 1;
                     updateActiveFilters();
                     fetchProducts();
-                };
+                }
 
                 // Clear all filters
                 document.querySelector('.clear-filters-btn').addEventListener('click', () => {
@@ -441,8 +457,12 @@
                 sortSelect.addEventListener('change', () => {
                     currentFilters.sort = sortSelect.value;
                     currentFilters.page = 1;
+                    updateActiveFilters();
                     fetchProducts();
                 });
+
+                previousPage.addEventListener('click', () => { if (currentFilters.page > 1) { currentFilters.page--; fetchProducts(); } });
+                nextPage.addEventListener('click', () => { currentFilters.page++; fetchProducts(); });
 
                 function setupFilterCheckboxes(filterType) {
                     // Map filter types to their corresponding keys in currentFilters
@@ -488,11 +508,13 @@
                             currentFilters[key] = value.split(',');
                             // Check corresponding checkboxes
                             currentFilters[key].forEach(val => {
-                                const checkbox = document.querySelector(`input[name="${key.slice(0, -1)}"][value="${val}"]`);
+                                const inputName = { category: 'category', brands: 'brand', priceRange: 'price' }[key];
+                                const checkbox = [...document.querySelectorAll(`input[name="${inputName}"]`)].find(input => input.value === val);
                                 if (checkbox) checkbox.checked = true;
                             });
                         } else {
-                            currentFilters[key] = value;
+                            if (!(key in currentFilters)) return;
+                            currentFilters[key] = key === 'page' ? Math.max(parseInt(value, 10) || 1, 1) : value;
                             if (key === 'search') {
                                 productSearch.value = value;
                             } else if (key === 'sort') {

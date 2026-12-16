@@ -55,7 +55,7 @@
 		</div>
 
 		<!-- Shopping Cart -->
-		<form class="bg0 p-t-75 p-b-85" id="cartForm">
+		<div class="bg0 p-t-75 p-b-85" id="cartForm">
 			<div class="container">
 				<div class="row">
 					<div class="col-lg-10 col-xl-7 m-lr-auto m-b-50">
@@ -75,7 +75,7 @@
 
 									<% if (cartItems && cartItems.length> 0) { %>
 										<% cartItems.forEach(item=> { %>
-											<tr class="table_row" data-cart-item-id="<%= item._id %>"
+											<tr class="table_row" data-cart-item-id="<%= item._id %>" data-product-name="<%= item.productId.brandName %>" data-product-size="<%= item.variantId.size %>" data-product-color="<%= item.variantId.color %>"
 												data-variant-id="<%= item.variantId %>">
 
 												<!-- Product Image -->
@@ -141,7 +141,7 @@
 															type="number" name="quantity" value="<%= item.quantity %>"
 															min="1" max="<%= item.variantId.stock %>"
 															data-original-price="<%= item.variantId.price %>"
-															data-discounted-price="<%= item.hasOffer ? item.finalPrice : item.variantId.price %>">
+															data-discounted-price="<%= item.hasOffer ? item.finalPrice : item.variantId.price %>" data-has-offer="<%= item.hasOffer %>">
 
 														<div class="btn-num-product-up cl8 hov-btn3 trans-04 flex-c-m">
 															<i class="fs-16 zmdi zmdi-plus"></i>
@@ -186,39 +186,18 @@
 								Cart Totals
 							</h4>
 
-							<!-- Subtotal Section -->
-							<div class="flex-w flex-t p-b-13">
-								<div class="size-208">
-									<span class="stext-110 cl2">
-										MRP (Original Price):
-									</span>
-								</div>
-								<div class="size-209 text-right">
-									<span class="mtext-110 cl2">
-										₹<%= cartItems.reduce((total, item)=> total + (item.variantId.price *
-											item.quantity), 0).toFixed(2) %>
-									</span>
-								</div>
+							<!-- Item breakdown -->
+							<div id="cart-item-summary">
+								<% cartItems.forEach(item => { %>
+									<div class="flex-w flex-t p-b-13">
+										<span class="size-208 stext-110 cl2"><%= item.productId.brandName %> (<%= item.variantId.size %>, <%= item.variantId.color %>) &times; <%= item.quantity %></span>
+										<span class="size-209 text-right mtext-110 cl2">&#8377;<%= (item.finalPrice * item.quantity).toFixed(2) %></span>
+									</div>
+								<% }); %>
 							</div>
-
-							<!-- Discount on MRP Section -->
 							<div class="flex-w flex-t p-b-13">
-								<div class="size-208">
-									<span class="stext-110 cl2">
-										Subtotal:
-									</span>
-								</div>
-								<div class="size-209 text-right">
-									<span class="mtext-110 cl2 text-success">
-										<% if (cartItems && cartItems.length > 0) { %>
-											<% cartItems.forEach(item => { %>
-												<% const itemPrice = item.hasOffer ? item.finalPrice : item.variantId.price; %>
-												<% const totalItemPrice = itemPrice * item.quantity; %>
-												₹<%= totalItemPrice.toFixed(2) %>
-											<% }); %>
-										<% } %>										
-									</span>
-								</div>
+								<span class="size-208 stext-110 cl2">Subtotal:</span>
+								<span class="size-209 text-right mtext-110 cl2" data-subtotal>&#8377;<%= subtotal.toFixed(2) %></span>
 							</div>
 
 							<!-- Shipping Fee Section -->
@@ -260,10 +239,7 @@
 					</form>
 				</div>
 			</div>
-
-			</div>
-			</div>
-		</form>
+		</div>
 
 		<!-- Footer -->
 		<%- include("partials/footer") %>
@@ -289,48 +265,31 @@
 				// Function to calculate and update totals
 				const updateTotals = () => {
 					const rows = document.querySelectorAll('.table_row');
+					const summary = document.getElementById('cart-item-summary');
+					summary.replaceChildren();
 					let subtotal = 0;
-					let totalDiscount = 0;
-					const shippingCharge = <%= shippingCharge %>;
-			
-					// Calculate subtotal and discount from all rows
 					rows.forEach(row => {
-						const quantityInput = row.querySelector('.num-product');
-						const originalPrice = parseFloat(quantityInput.dataset.originalPrice);
-						const discountedPrice = parseFloat(quantityInput.dataset.discountedPrice);
-						const quantity = parseInt(quantityInput.value);
-			
-						subtotal += originalPrice * quantity;
-						
-						// Calculate discount if there's a price difference
-						if (discountedPrice !== originalPrice) {
-							totalDiscount += (originalPrice - discountedPrice) * quantity;
-						}
+						const input = row.querySelector('.num-product');
+						const quantity = Number(input.value);
+						const itemTotal = Number(input.dataset.discountedPrice) * quantity;
+						subtotal += itemTotal;
+						const line = document.createElement('div');
+						line.className = 'flex-w flex-t p-b-13';
+						const label = document.createElement('span');
+						label.className = 'size-208 stext-110 cl2';
+						label.textContent = `${row.dataset.productName} (${row.dataset.productSize}, ${row.dataset.productColor}) \u00d7 ${quantity}`;
+						const amount = document.createElement('span');
+						amount.className = 'size-209 text-right mtext-110 cl2';
+						amount.textContent = formatCurrency(itemTotal);
+						line.append(label, amount);
+						summary.appendChild(line);
 					});
-			
-					// Calculate final total
-					const finalTotal = subtotal - totalDiscount + shippingCharge;
-			
-					// Update the display elements
-					const subtotalElement = document.querySelector('.mtext-110.cl2[data-subtotal]');
-					const discountElement = document.querySelector('[data-discount]');
-					const totalElement = document.querySelector('.flex-w.flex-t.p-t-27.p-b-33 .mtext-110.cl2[data-total]');
-					const shippingElement = document.querySelector('[data-shipping]');
-			
-					if (subtotalElement) {
-						subtotalElement.textContent = formatCurrency(subtotal);
-					}
-					if (discountElement) {
-						discountElement.textContent = formatCurrency(totalDiscount);
-					}
-					if (totalElement) {
-						totalElement.textContent = formatCurrency(finalTotal);
-					}
-					if (shippingElement) {
-						shippingElement.textContent = formatCurrency(shippingCharge);
-					}
+					const shippingCharge = rows.length ? <%= shippingRate %> : 0;
+					document.querySelector('[data-subtotal]').textContent = formatCurrency(subtotal);
+					document.querySelector('[data-shipping]').textContent = formatCurrency(shippingCharge);
+					document.querySelector('[data-total]').textContent = formatCurrency(subtotal + shippingCharge);
 				};
-			
+
 				// Handle quantity controls
 				const quantityControls = document.querySelectorAll('.wrap-num-product');
 			
@@ -342,8 +301,8 @@
 					const cartItemRow = control.closest('.table_row');
 					const cartItemId = cartItemRow.dataset.cartItemId;
 					const variantId = cartItemRow.dataset.variantId;
-					const originalPrice = parseFloat(input.dataset.originalPrice);
-					const discountedPrice = parseFloat(input.dataset.discountedPrice);
+					let originalPrice = parseFloat(input.dataset.originalPrice);
+					let discountedPrice = parseFloat(input.dataset.discountedPrice);
 					let previousValue = parseInt(input.value);
 					let isUpdating = false;
 			
@@ -368,9 +327,25 @@
 							});
 			
 							if (response.data.success) {
+								window.refreshCartCount?.();
 								previousValue = newQuantity;
-								priceCell.textContent = formatCurrency(newTotal);
-								updateTotals();
+								originalPrice = response.data.updatedItem.originalPrice;
+								discountedPrice = response.data.updatedItem.finalPrice;
+								input.dataset.originalPrice = originalPrice;
+								input.dataset.discountedPrice = discountedPrice;
+								input.dataset.hasOffer = response.data.updatedItem.hasOffer;
+								const unitPriceCell = cartItemRow.querySelector('.column-3');
+								unitPriceCell.replaceChildren();
+								if (response.data.updatedItem.hasOffer) {
+									const original = document.createElement('span');
+									original.style.cssText = 'text-decoration: line-through; color: #888; display: block';
+									original.textContent = formatCurrency(originalPrice);
+									unitPriceCell.appendChild(original);
+								}
+								const current = document.createElement('span');
+								current.textContent = formatCurrency(discountedPrice);
+								unitPriceCell.appendChild(current);
+								priceCell.textContent = formatCurrency(response.data.updatedItem.price);
 								return true;
 							} else {
 								throw new Error('Failed to update quantity');
@@ -501,6 +476,7 @@
 								const response = await axios.delete(`/cart/remove/${cartItemId}`);
 			
 								if (response.data.success) {
+									window.refreshCartCount?.();
 									row.style.transition = 'opacity 0.3s ease';
 									row.style.opacity = '0';
 			

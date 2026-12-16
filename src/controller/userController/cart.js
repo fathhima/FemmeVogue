@@ -4,6 +4,17 @@ const Cart = require("../../models/cart");
 const {calculateFinalPrice} = require('../../utils/offer');
 const { SHIPPING_CHARGE, MAX_CART_ITEM_QUANTITY } = require('../../config/constants');
 
+const cartCount = async (req, res) => {
+  if (!req.session.user?._id) return res.json({ count: 0 });
+  try {
+    const items = await Cart.find({ userId: req.session.user._id }).select('quantity').lean();
+    return res.json({ count: items.reduce((total, item) => total + item.quantity, 0) });
+  } catch (error) {
+    console.error('Failed to load cart count:', error.message);
+    return res.status(500).json({ message: 'Could not load cart count' });
+  }
+};
+
 const loadCart = async (req, res) => {
   try {
     const user = req.session.user;
@@ -43,7 +54,7 @@ const loadCart = async (req, res) => {
       return total + (item.hasOffer ? item.finalPrice : item.variantId.price) * item.quantity;
     }, 0);
 
-    const shippingCharge = SHIPPING_CHARGE;
+    const shippingCharge = validCartItems.length ? SHIPPING_CHARGE : 0;
     const finalTotal = subtotal + shippingCharge;
 
     res.render("user/shopping-cart", { 
@@ -51,6 +62,7 @@ const loadCart = async (req, res) => {
       cartItems: validCartItems, 
       total: finalTotal,
       shippingCharge: shippingCharge,
+      shippingRate: SHIPPING_CHARGE,
       subtotal: subtotal 
     });
   } catch (err) {
@@ -256,7 +268,7 @@ const removeItem = async (req, res) => {
       success: true,
       message: "Item removed from cart",
       remainingItems: cartItemsWithOffers,
-      cartTotal: subtotal + SHIPPING_CHARGE
+      cartTotal: subtotal + (remainingCart.length ? SHIPPING_CHARGE : 0)
     });
 
   } catch (error) {
@@ -268,6 +280,7 @@ const removeItem = async (req, res) => {
 };
 
 module.exports = {
+  cartCount,
   loadCart,
   addToCart,
   updateCart,

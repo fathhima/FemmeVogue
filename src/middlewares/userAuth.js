@@ -25,4 +25,9 @@ const handleOtpAccess = (req, res, next) => {
     }
   };
 
-module.exports = { checkSession, isLogin, handleOtpAccess }
+const handleResetAccess = (req, res, next) => {
+    if (req.session.resetFlow && (!req.session.user || String(req.session.user._id) === String(req.session.resetFlow.userId))) return next();
+    return res.redirect('/login/forgot-password');
+};
+
+module.exports = { checkSession, isLogin, handleOtpAccess, handleResetAccess }

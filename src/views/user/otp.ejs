@@ -19,7 +19,7 @@
             <span class="message-info">
                 <%= message %>
             </span>
-            <p>Sent to <strong>abcd@gmail.com</strong></p>
+            <p>Enter the code sent to your email address.</p>
 
             <!-- Form for OTP verification -->
             <form id="otpForm" action="/otp/verify" method="POST">
@@ -44,7 +44,6 @@
 
             <!-- Resend OTP Form -->
             <form id="resendForm" action="/otp/resend" method="POST">
-                <input type="hidden" name="emailId" value="abcd@gmail.com">
                 <button type="submit" class="resend-link btn btn-link" id="resendOtp" style="display: none;"
                     disabled>Resend</button>
             </form>

@@ -6,10 +6,19 @@ const cart =  require('../controller/userController/cart')
 const checkout = require('../controller/userController/checkout')
 const payment = require('../controller/userController/payment')
 const coupon = require('../controller/userController/coupon')
-const { checkSession, isLogin, handleOtpAccess } = require("../middlewares/userAuth");
+const { checkSession, isLogin, handleOtpAccess, handleResetAccess } = require("../middlewares/userAuth");
 const passport = require('../middlewares/googleAuth')
+const { contactEmail } = require('../config/store')
 
 router.get('/',user.homePage)
+
+router.get('/contact', (req, res) => res.render('user/information', {
+    user: req.session.user, page: 'contact', contactEmail
+}))
+
+router.get('/aboutUs', (req, res) => res.render('user/information', {
+    user: req.session.user, page: 'about', contactEmail
+}))
 
 router.get('/login',isLogin,user.loadLogin)
 
@@ -45,13 +54,13 @@ router.get('/login/forgot-password',user.loadForgotPassword)
 
 router.post('/login/forgot-password',user.forgotPassword)
 
-router.post('/reset-otp/verify',handleOtpAccess,user.resetOtpVerify)
+router.post('/reset-otp/verify',handleResetAccess,user.resetOtpVerify)
 
-router.post('/reset-otp/resend',handleOtpAccess,user.resetOtpResend)
+router.post('/reset-otp/resend',handleResetAccess,user.resetOtpResend)
 
-router.get('/login/reset-password',handleOtpAccess,user.loadResetPassword)
+router.get('/login/reset-password',handleResetAccess,user.loadResetPassword)
 
-router.post('/login/reset-password',handleOtpAccess,user.resetPassword)
+router.post('/login/reset-password',handleResetAccess,user.resetPassword)
 
 router.get('/shop',user.shop)
 
@@ -62,8 +71,6 @@ router.get('/product-detail/:id',user.detail)
 router.get('/profile',checkSession,User.profile)
 
 router.post('/profile/update',checkSession,User.profileUpdate)
-
-router.get('/profile/show-googleIdUser-password',checkSession,User.showPassword)
 
 router.post('/profile/change-password',checkSession,User.changePassword)
 
@@ -100,6 +107,8 @@ router.post('/profile/wallet/add-payment',checkSession,User.addPayment)
 router.post('/profile/wallet/verify-payment',checkSession,User.verifyPayment)
 
 router.post('/add-to-cart',checkSession,cart.addToCart)
+
+router.get('/cart/count',cart.cartCount)
 
 router.get('/cart',checkSession,cart.loadCart)
 

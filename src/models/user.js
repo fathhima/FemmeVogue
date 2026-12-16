@@ -25,12 +25,7 @@ const userSchema = new mongoose.Schema({
     },
     password: {
         type: String,
-        required: true,
-        validate(value) {
-            if(!validator.isStrongPassword(value)){
-                throw new Error("enter a strong password:"+ value)
-            }
-        }
+        required: function () { return !this.googleId; }
     },
     isBlocked: {
         type: Boolean,
@@ -42,7 +37,7 @@ const userSchema = new mongoose.Schema({
     },
     googleId: {
         type: String,
-        unique: true
+        minlength: 1
     },
     phone: {
         type: String
@@ -69,5 +64,16 @@ const userSchema = new mongoose.Schema({
 {
     timestamps: true
 })
+
+// Email/password accounts do not have a Google ID. Keep Google IDs unique
+// without indexing absent or null values.
+userSchema.index(
+    { googleId: 1 },
+    {
+        name: 'googleId_unique_string',
+        unique: true,
+        partialFilterExpression: { googleId: { $type: 'string' } }
+    }
+)
 
 module.exports = mongoose.model("User",userSchema)

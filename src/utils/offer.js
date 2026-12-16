@@ -37,28 +37,29 @@ const getApplicableOffers = async (product, category) => {
 };
 
 const calculateFinalPrice = async (product, variant) => {
+    const price = typeof variant === 'number' ? variant : variant?.price;
     try {
         const offers = await getApplicableOffers(product, product.category);
         let bestDiscount = 0;
 
         offers.forEach(offer => {
-            const discount = calculateDiscount(variant, offer);
+            const discount = calculateDiscount(price, offer);
             if (discount > bestDiscount) {
                 bestDiscount = discount;
             }
         });
 
         return {
-            originalPrice: variant,
-            finalPrice: variant - bestDiscount,
+            originalPrice: price,
+            finalPrice: price - bestDiscount,
             discountAmount: bestDiscount,
             hasOffer: bestDiscount > 0
         };
     } catch (error) {
         console.error('Error calculating final price:', error);
         return {
-            originalPrice: variant.price,
-            finalPrice: variant.price,
+            originalPrice: price,
+            finalPrice: price,
             discountAmount: 0,
             hasOffer: false
         };

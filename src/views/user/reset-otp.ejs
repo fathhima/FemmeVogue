@@ -46,7 +46,6 @@
 
             <!-- Resend OTP Form -->
             <form id="resendForm" action="/reset-otp/resend" method="POST">
-                <input type="hidden" name="emailId" value="abcd@gmail.com">
                 <button type="submit" class="resend-link btn btn-link" id="resendOtp" style="display: none;"
                     disabled>Resend</button>
             </form>
@@ -141,7 +140,6 @@
                     return;
                 }
 
-                console.log('OTP submitted:', otp);
                 this.submit(); // Actually submit the form
             });
 

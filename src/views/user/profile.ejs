@@ -31,7 +31,7 @@
             <!-- Change Password Button with same size -->
             <button id="changePasswordBtn" type="button"
                 class="bg-gray-500 text-white px-4 py-2 text-sm rounded hover:bg-gray-600">
-                Change Password
+                <%= hasLocalPassword ? 'Change Password' : 'Set Password' %>
             </button>
             <!-- Update Profile Button with same size as Change Password -->
             <button type="submit" class="bg-blue-500 text-white px-4 py-2 text-sm rounded hover:bg-blue-600">
@@ -49,12 +49,14 @@
             &times; <!-- Cross icon -->
         </button>
 
-        <h3 class="text-xl font-bold mb-4">Change Password</h3>
-        <form action="/change-password" method="POST">
+        <h3 class="text-xl font-bold mb-4"><%= hasLocalPassword ? 'Change Password' : 'Set Password' %></h3>
+        <form action="/profile/change-password" method="POST">
+            <% if (hasLocalPassword) { %>
             <div class="mb-4">
                 <label for="currentPassword" class="block mb-2">Current Password</label>
                 <input type="password" id="currentPassword" name="currentPassword" class="w-full p-2 border rounded">
             </div>
+            <% } %>
             <div class="mb-4">
                 <label for="newPassword" class="block mb-2">New Password</label>
                 <input type="password" id="newPassword" name="newPassword" class="w-full p-2 border rounded">
@@ -158,7 +160,7 @@
     const changePasswordModal = document.getElementById('changePasswordModal');
     const closeModalBtn = document.getElementById('closeModalBtn');
 
-    changePasswordBtn.addEventListener('click', () => {
+    changePasswordBtn?.addEventListener('click', () => {
         changePasswordModal.classList.remove('hidden');
     });
 
@@ -166,47 +168,10 @@
         changePasswordModal.classList.add('hidden');
     });
 
-    document.addEventListener('DOMContentLoaded', async function() {
-    try {
-        const response = await axios.get('/profile/show-googleIdUser-password');
-        const user = response.data;
-
-        if (user.googleId) {
-            const currentPasswordInput = document.getElementById('currentPassword');
-            currentPasswordInput.value = user.password;
-            currentPasswordInput.readOnly = true;
-            
-            // Create show/hide password button
-            const toggleButton = document.createElement('button');
-            toggleButton.type = 'button';
-            toggleButton.innerHTML = '👁️'; // Eye icon
-            toggleButton.className = 'absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700';
-            
-            // Add button to password input container
-            const inputContainer = currentPasswordInput.parentElement;
-            inputContainer.style.position = 'relative';
-            inputContainer.appendChild(toggleButton);
-
-            // Toggle password visibility
-            toggleButton.onclick = function() {
-                if (currentPasswordInput.type === 'password') {
-                    currentPasswordInput.type = 'text';  // Show password
-                    toggleButton.innerHTML = '👁️‍🗨️';  // Changed eye icon
-                } else {
-                    currentPasswordInput.type = 'password';  // Hide password
-                    toggleButton.innerHTML = '👁️';  // Original eye icon
-                }
-            };
-        }
-    } catch (error) {
-        console.error('Error fetching user info:', error);
-    }
-});
-
     document.getElementById('changePasswordModal').querySelector('form').addEventListener('submit', async function (e) {
         e.preventDefault();
 
-        const currentPassword = document.getElementById('currentPassword').value;
+        const currentPassword = document.getElementById('currentPassword')?.value;
         const newPassword = document.getElementById('newPassword').value;
         const confirmPassword = document.getElementById('confirmPassword').value;
 
@@ -231,15 +196,12 @@
         try {
             const response = await axios.post('/profile/change-password', {
                 currentPassword,
-                newPassword
+                newPassword,
+                confirmPassword
             });
 
             if (response.data.success) {
-                showAlert('Password updated successfully', 'success');
-                changePasswordModal.classList.add('hidden');
-                // Clear form except current password for Google users
-                document.getElementById('newPassword').value = '';
-                document.getElementById('confirmPassword').value = '';
+                window.location.assign(response.data.redirect);
             } else {
                 showAlert(response.data.message, 'error');
             }

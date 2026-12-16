@@ -9,6 +9,8 @@ const crypto = require("crypto");
 const bcrypt = require("bcrypt");
 const PDFDocument = require('pdfkit')
 const { BCRYPT_SALT_ROUNDS, PAISE_PER_RUPEE } = require('../../config/constants');
+const { hasLocalPassword } = require('../../utils/localPassword');
+const validator = require('validator');
 
 const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID,
@@ -17,8 +19,9 @@ const razorpay = new Razorpay({
 
 const profile = async (req, res) => {
   try {
-    const user = req.session.user;
-    res.render("user/layout", { page: "profile", user });
+    const user = await User.findById(req.session.user._id);
+    if (!user) return res.status(404).send('User not found');
+    res.render("user/layout", { page: "profile", user, hasLocalPassword: hasLocalPassword(user) });
   } catch (err) {
     console.error(err);
     res.status(400).send("something went wrong");
@@ -87,31 +90,9 @@ const profileUpdate = async (req, res) => {
   }
 };
 
-const showPassword = async (req, res) => {
-  try {
-    const userId = req.session.user._id;
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
-    }
-    if (user.googleId) {
-      return res.json({
-        googleId: user.googleId,
-        password: user.password,
-      });
-    }
-    return res.json({
-      googleId: null,
-    });
-  } catch (error) {
-    console.error("Error fetching user info:", error);
-    res.status(500).json({ message: "Server error" });
-  }
-};
-
 const changePassword = async (req, res) => {
   try {
-    const { currentPassword, newPassword } = req.body;
+    const { currentPassword, newPassword, confirmPassword } = req.body;
     const userId = req.session.user._id;
     const user = await User.findById(userId);
     if (!user) {
@@ -120,28 +101,30 @@ const changePassword = async (req, res) => {
         message: "User not found",
       });
     }
-    if (user.googleId) {
-      if (currentPassword !== user.password) {
-        return res.status(400).json({
-          success: false,
-          message: "Current password is incorrect",
-        });
+    if (hasLocalPassword(user)) {
+      if (typeof currentPassword !== 'string' || !(await bcrypt.compare(currentPassword, user.password))) {
+        return res.status(400).json({ success: false, message: 'Current password is incorrect' });
       }
-    } else {
-      const isMatch = await bcrypt.compare(currentPassword, user.password);
-      if (!isMatch) {
-        return res.status(400).json({
-          success: false,
-          message: "Current password is incorrect",
-        });
-      }
+    } else if (!user.googleId) {
+      return res.status(400).json({ success: false, message: 'Please reset your password from the login page.' });
+    }
+    if (typeof newPassword !== 'string' || !validator.isStrongPassword(newPassword) || newPassword !== confirmPassword) {
+      return res.status(400).json({ success: false, message: 'Enter matching strong passwords.' });
     }
     const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
-    user.password = hashedPassword;
-    await user.save();
-    res.json({
-      success: true,
-      message: "Password updated successfully",
+    const passwordCondition = user.password === undefined ? { $exists: false } : user.password;
+    const updated = await User.findOneAndUpdate(
+      { _id: userId, password: passwordCondition },
+      { $set: { password: hashedPassword } }
+    );
+    if (!updated) return res.status(409).json({ success: false, message: 'Your password changed. Please try again.' });
+    req.session.destroy((error) => {
+      if (error) {
+        console.error('Could not end session after password update:', error.message);
+        return res.status(500).json({ success: false, message: 'Password updated, but sign out failed. Please log out manually.' });
+      }
+      res.clearCookie('connect.sid');
+      return res.json({ success: true, redirect: '/login' });
     });
   } catch (error) {
     console.error("Password change error:", error);
@@ -758,7 +741,6 @@ const verifyPayment = async (req, res) => {
 module.exports = {
   profile,
   profileUpdate,
-  showPassword,
   changePassword,
   address,
   addressNew,
