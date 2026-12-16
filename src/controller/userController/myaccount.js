@@ -8,10 +8,11 @@ const Razorpay = require("razorpay");
 const crypto = require("crypto");
 const bcrypt = require("bcrypt");
 const PDFDocument = require('pdfkit')
+const { BCRYPT_SALT_ROUNDS, PAISE_PER_RUPEE } = require('../../config/constants');
 
 const razorpay = new Razorpay({
-  key_id: "rzp_test_30GZgvSGo32MQa",
-  key_secret: "QyPY3GY7fyDrdpXS6E9nyJ95",
+  key_id: process.env.RAZORPAY_KEY_ID,
+  key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
 const profile = async (req, res) => {
@@ -135,7 +136,7 @@ const changePassword = async (req, res) => {
         });
       }
     }
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
     user.password = hashedPassword;
     await user.save();
     res.json({
@@ -685,7 +686,7 @@ const wallet = async (req, res) => {
       user,
       walletBalance: User.walletBalance || 0,
       transactions,
-      razorpayKey: "rzp_test_30GZgvSGo32MQa",
+      razorpayKey: process.env.RAZORPAY_KEY_ID,
     });
   } catch (error) {
     console.error(error);
@@ -721,7 +722,7 @@ const verifyPayment = async (req, res) => {
 
     const sign = razorpay_order_id + "|" + razorpay_payment_id;
     const expectedSign = crypto
-      .createHmac("sha256", "QyPY3GY7fyDrdpXS6E9nyJ95")
+      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
       .update(sign.toString())
       .digest("hex");
 
@@ -732,7 +733,7 @@ const verifyPayment = async (req, res) => {
         userId: req.user._id,
         transactionId: `WL${Date.now()}`,
         type: "credit",
-        amount: payment.amount / 100,
+        amount: payment.amount / PAISE_PER_RUPEE,
         status: "success",
         razorpayPaymentId: razorpay_payment_id,
         razorpayOrderId: razorpay_order_id,
@@ -741,7 +742,7 @@ const verifyPayment = async (req, res) => {
       await transaction.save();
 
       await User.findByIdAndUpdate(req.user._id, {
-        $inc: { walletBalance: payment.amount / 100 },
+        $inc: { walletBalance: payment.amount / PAISE_PER_RUPEE },
       });
 
       res.json({ success: true });

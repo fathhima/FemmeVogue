@@ -2,6 +2,7 @@ const products = require("../../models/products");
 const productVariant = require("../../models/productVarients");
 const Cart = require("../../models/cart");
 const {calculateFinalPrice} = require('../../utils/offer');
+const { SHIPPING_CHARGE, MAX_CART_ITEM_QUANTITY } = require('../../config/constants');
 
 const loadCart = async (req, res) => {
   try {
@@ -42,7 +43,7 @@ const loadCart = async (req, res) => {
       return total + (item.hasOffer ? item.finalPrice : item.variantId.price) * item.quantity;
     }, 0);
 
-    const shippingCharge = 99;
+    const shippingCharge = SHIPPING_CHARGE;
     const finalTotal = subtotal + shippingCharge;
 
     res.render("user/shopping-cart", { 
@@ -62,7 +63,6 @@ const addToCart = async (req, res) => {
   try {
     const { productId, variantId, quantity } = req.body;
     const userId = req.session.user._id;
-    const MAX_QUANTITY_PER_PERSON = 10; 
 
     // Validate inputs
     if (!productId || !variantId || !quantity) {
@@ -99,10 +99,10 @@ const addToCart = async (req, res) => {
     const newTotalQuantity = currentQuantity + quantity;
 
     // Check maximum quantity per person
-    if (newTotalQuantity > MAX_QUANTITY_PER_PERSON) {
+    if (newTotalQuantity > MAX_CART_ITEM_QUANTITY) {
       return res.status(400).json({
         success: false,
-        message: `You can only purchase up to ${MAX_QUANTITY_PER_PERSON} units of this item`,
+        message: `You can only purchase up to ${MAX_CART_ITEM_QUANTITY} units of this item`,
       });
     }
 
@@ -140,7 +140,7 @@ const addToCart = async (req, res) => {
       success: true,
       message: "Product added to cart",
       currentQuantity: newTotalQuantity,
-      remainingLimit: MAX_QUANTITY_PER_PERSON - newTotalQuantity,
+      remainingLimit: MAX_CART_ITEM_QUANTITY - newTotalQuantity,
       priceDetails: {
         originalPrice: priceDetails.originalPrice,
         finalPrice: priceDetails.finalPrice,
@@ -177,7 +177,7 @@ const updateCart = async (req, res) => {
       .populate("variantId");
 
 
-    if (quantity > 10 || quantity > cartItem.variantId.stock) {
+    if (quantity > MAX_CART_ITEM_QUANTITY || quantity > cartItem.variantId.stock) {
       return res.status(400).json({
         success: false,
         message: "Invalid quantity",
@@ -256,7 +256,7 @@ const removeItem = async (req, res) => {
       success: true,
       message: "Item removed from cart",
       remainingItems: cartItemsWithOffers,
-      cartTotal: subtotal + 99 
+      cartTotal: subtotal + SHIPPING_CHARGE
     });
 
   } catch (error) {

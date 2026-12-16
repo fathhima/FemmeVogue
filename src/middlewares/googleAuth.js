@@ -1,14 +1,13 @@
 const passport = require("passport");
 const GoogleStrategy = require("passport-google-oauth20").Strategy;
-require("dotenv").config();
 const User = require('../models/user')
 
 passport.use(
   new GoogleStrategy(
     {
-      clientID: '1046042221136-lv1vn1o4c3g1b0jf1c7t88th96kn61tg.apps.googleusercontent.com',
-      clientSecret: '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',
-      callbackURL: "http://localhost:3000/auth/google/callback",
+      clientID: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      callbackURL: process.env.GOOGLE_CALLBACK_URL,
     },
     async function (accessToken, refreshToken, profile, done) {
       try {

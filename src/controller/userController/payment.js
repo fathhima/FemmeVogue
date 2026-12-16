@@ -9,10 +9,11 @@ const {validateCoupon} = require('../../utils/coupon')
 const Coupon = require('../../models/coupon')
 const Razorpay = require('razorpay')
 const crypto = require('crypto')
+const { SHIPPING_CHARGE, PAISE_PER_RUPEE } = require('../../config/constants');
 
 const razorpay = new Razorpay({
-  key_id: 'rzp_test_30GZgvSGo32MQa',
-  key_secret: 'QyPY3GY7fyDrdpXS6E9nyJ95'
+  key_id: process.env.RAZORPAY_KEY_ID,
+  key_secret: process.env.RAZORPAY_KEY_SECRET
 })
 
 const loadPayment = async (req, res) => {
@@ -101,7 +102,7 @@ const loadPayment = async (req, res) => {
       }
     ]);
 
-    const shippingCharge = 99;
+    const shippingCharge = SHIPPING_CHARGE;
     const finalTotal = subtotal + shippingCharge;
     const totalSavings = cartItemsWithOffers.reduce((savings, item) => 
       savings + (item.hasOffer ? (item.discountAmount * item.quantity) : 0)
@@ -190,7 +191,7 @@ const placeOrderCod = async (req, res) => {
       (total, item) => total + item.totalPrice,
       0
     );
-    const shippingCharge = 99;
+    const shippingCharge = SHIPPING_CHARGE;
     let finalTotal = subtotal + shippingCharge;
 
     let couponDiscount = 0;
@@ -401,7 +402,7 @@ const placeOrderRazorPay = async (req, res) => {
       (total, item) => total + item.totalPrice,
       0
     );
-    const shippingCharge = 99;
+    const shippingCharge = SHIPPING_CHARGE;
     let finalTotal = subtotal + shippingCharge;
 
     let couponDiscount = 0;
@@ -455,7 +456,7 @@ const placeOrderRazorPay = async (req, res) => {
     }
 
       const razorpayOrder = await razorpay.orders.create({
-          amount: finalTotal * 100, 
+          amount: finalTotal * PAISE_PER_RUPEE,
           currency: 'INR',
           receipt: `order_${Date.now()}`,
           notes: {
@@ -495,7 +496,7 @@ const placeOrderRazorPay = async (req, res) => {
 
       res.json({
           success: true,
-          key_id: 'rzp_test_30GZgvSGo32MQa',
+          key_id: process.env.RAZORPAY_KEY_ID,
           order: {
               id: razorpayOrder.id,
               amount: razorpayOrder.amount,
@@ -554,7 +555,7 @@ const verifyPlaceOrderRazorPay = async (req, res) => {
 
       const sign = razorpay_order_id + "|" + razorpay_payment_id;
       const expectedSign = crypto
-          .createHmac("sha256", 'QyPY3GY7fyDrdpXS6E9nyJ95')
+          .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
           .update(sign)
           .digest("hex");
 
@@ -614,7 +615,7 @@ const verifyPlaceOrderRazorPay = async (req, res) => {
                       status: 'success',
                       razorpayOrderId: razorpay_order_id,
                       razorpayPaymentId: razorpay_payment_id,
-                      amount: payment.amount / 100,
+                      amount: payment.amount / PAISE_PER_RUPEE,
                       timestamp: new Date()
                   }
               }
@@ -670,7 +671,7 @@ const retryFailedPayment = async (req, res) => {
       const receiptId = `retry_${orderId.slice(0, 20)}_${Date.now().toString().slice(0, 10)}`;
 
       const razorpayOrder = await razorpay.orders.create({
-          amount: order.finalTotal * 100, 
+          amount: order.finalTotal * PAISE_PER_RUPEE,
           currency: 'INR',
           receipt: receiptId,
           notes: {
@@ -690,7 +691,7 @@ const retryFailedPayment = async (req, res) => {
 
       res.json({
           success: true,
-          key_id: 'rzp_test_30GZgvSGo32MQa',
+          key_id: process.env.RAZORPAY_KEY_ID,
           order: {
               id: razorpayOrder.id,
               amount: razorpayOrder.amount,
@@ -766,7 +767,7 @@ const placeOrderWallet = async (req, res) => {
       (total, item) => total + item.totalPrice,
       0
     );
-    const shippingCharge = 99;
+    const shippingCharge = SHIPPING_CHARGE;
     let finalTotal = subtotal + shippingCharge;
 
     let couponDiscount = 0;

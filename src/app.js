@@ -1,16 +1,17 @@
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
 const express = require("express");
 const connectDB = require("./config/database");
 const app = express();
 const userRoutes = require("./routes/user");
 const adminRoutes = require("./routes/admin");
-const path = require("path");
 const nocache = require("nocache");
 const session = require("express-session");
 const MongoStore = require("connect-mongo")
-require("dotenv").config();
 const passport = require("passport")
 const flash = require("connect-flash")
 const PORT = process.env.PORT || 3000;
+const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
@@ -18,14 +19,14 @@ app.use(nocache());
 
 app.use(
   session({
-    secret: "mysecretkey",
+    secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: true,
     store: MongoStore.create({
-      mongoUrl: "mongodb+srv://fathima:BXOxNXpSkQLR3DSW@cluster0.hnocn.mongodb.net/FemmeVogue"
+      mongoUrl: process.env.MONGODB_URI
     }),
     cookie: {
-      maxAge: 1000 * 60 * 60 * 24,
+      maxAge: SESSION_MAX_AGE_MS,
     },
   })
 );

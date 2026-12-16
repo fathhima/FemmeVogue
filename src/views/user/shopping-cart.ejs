@@ -291,7 +291,7 @@
 					const rows = document.querySelectorAll('.table_row');
 					let subtotal = 0;
 					let totalDiscount = 0;
-					const shippingCharge = 99;
+					const shippingCharge = <%= shippingCharge %>;
 			
 					// Calculate subtotal and discount from all rows
 					rows.forEach(row => {

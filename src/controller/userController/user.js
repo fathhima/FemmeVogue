@@ -7,12 +7,14 @@ const products = require("../../models/products");
 const categories = require("../../models/categories");
 const productVariant = require('../../models/productVarients')
 const { calculateFinalPrice, getApplicableOffers } = require('../../utils/offer')
+const { BCRYPT_SALT_ROUNDS } = require('../../config/constants');
+const OTP_EXPIRATION_MS = 60 * 1000;
 
 let transporter = nodemailer.createTransport({
   service: "gmail",
   auth: {
-    user: "femmevoguee@gmail.com",
-    pass: "lmytpxoehgvmdtws",
+    user: process.env.EMAIL,
+    pass: process.env.EMAIL_PASSWORD,
   },
 });
 
@@ -165,7 +167,7 @@ const register = async (req, res) => {
     if (existingUser) {
       res.send(400).render("user/register", { message: "user already exists" });
     }
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
     const user = new User({
       firstName,
       lastName,
@@ -197,17 +199,16 @@ const otp = async (_id, emailId) => {
   try {
     const otp = `${Math.floor(1000 + Math.random() * 9000)}`;
     const mailOptions = {
-      from: "femmevoguee@gmail.com",
+      from: process.env.EMAIL,
       to: emailId,
       subject: "verify your email",
       html: `<p> Enter ${otp} to verify your email address </p>`,
     };
-    const otpHash = await bcrypt.hash(otp, 10);
-    const otpExpirationMinutes = 1;
+    const otpHash = await bcrypt.hash(otp, BCRYPT_SALT_ROUNDS);
     const newOtp = await new Otp({
       userId: _id,
       otp: otpHash,
-      expiresAt: new Date(Date.now() + otpExpirationMinutes * 60000),
+      expiresAt: new Date(Date.now() + OTP_EXPIRATION_MS),
     });
     await newOtp.save();
     await transporter.sendMail(mailOptions);
@@ -269,14 +270,14 @@ const resendOtp = async (req, res) => {
     await Otp.deleteOne({ userId: userId });
 
     const otp = `${Math.floor(1000 + Math.random() * 9000)}`;
-    const otpHash = await bcrypt.hash(otp, 10);
+    const otpHash = await bcrypt.hash(otp, BCRYPT_SALT_ROUNDS);
     await Otp.findOneAndUpdate(
       { userId: userId },
       { otp: otpHash },
       { upsert: true }
     );
     const mailOptions = {
-      from: "femmevoguee@gmail.com",
+      from: process.env.EMAIL,
       to: emailId,
       subject: "verify your email",
       html: `<p> Enter ${otp} to verify your email address </p>`,
@@ -310,14 +311,14 @@ const forgotPassword = async (req, res) => {
         .render("user/forgot-password", { message: "user not found" });
     }
     const otp = `${Math.floor(1000 + Math.random() * 9000)}`;
-    const otpHash = await bcrypt.hash(otp, 10);
+    const otpHash = await bcrypt.hash(otp, BCRYPT_SALT_ROUNDS);
     await Otp.findOneAndUpdate(
       { userId: user._id },
       { otp: otpHash },
       { upsert: true, new: true }
     );
     const mailOptions = {
-      from: "femmevoguee@gmail.com",
+      from: process.env.EMAIL,
       to: emailId,
       subject: "verify your email",
       html: `<p> Enter ${otp} to verify your email address </p>`,
@@ -372,14 +373,14 @@ const resetOtpResend = async (req, res) => {
       return res.status(404).render("user/reset-otp", { message: "User not found" });
     }
     const otp = `${Math.floor(1000 + Math.random() * 9000)}`;
-    const otpHash = await bcrypt.hash(otp, 10);
+    const otpHash = await bcrypt.hash(otp, BCRYPT_SALT_ROUNDS);
     await Otp.findOneAndUpdate(
       { userId: userId },
       { otp: otpHash },
       { upsert: true, new: true }
     );
     const mailOptions = {
-      from: "femmevoguee@gmail.com",
+      from: process.env.EMAIL,
       to: user.emailId,
       subject: "Password Reset OTP",
       html: `<p>Enter ${otp} to reset your password</p>`,
@@ -412,7 +413,7 @@ const resetPassword = async(req,res) => {
         message: "session expired, please sign up again",
       });
     }
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
     await User.findByIdAndUpdate(userId,{password: hashedPassword})
     await Otp.deleteOne({userId:userId})
     req.session.userId = undefined;

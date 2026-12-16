@@ -7,6 +7,7 @@ const dashboard = require('../controller/adminController/dashboard')
 const { checkSession, isLogin } = require("../middlewares/adminAuth");
 const multer = require("multer");
 const path = require("path");
+const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
@@ -34,7 +35,7 @@ const fileFilter = (req, file, cb) => {
 
 const upload = multer({
   storage: storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, 
+  limits: { fileSize: MAX_IMAGE_SIZE_BYTES },
   fileFilter: fileFilter,
 });
 
