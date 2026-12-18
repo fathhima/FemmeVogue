@@ -598,10 +598,12 @@ const wishlist = async (req, res) => {
 
     const user = await User.findById(userId).populate({
       path: "wishlist.product",
-      select: "name brandName description image",
+      match: { isDeleted: false },
+      select: "name brandName description image variants",
       populate: {
         path: "variants",
         select: "price",
+        match: { isDeleted: false },
       },
     });
 
@@ -610,7 +612,12 @@ const wishlist = async (req, res) => {
       return res.redirect("/");
     }
 
-    const wishlistItems = user.wishlist.map((item) => ({
+    const seen = new Set();
+    const wishlistItems = user.wishlist.filter((item) => {
+      if (!item.product || seen.has(String(item.product._id))) return false;
+      seen.add(String(item.product._id));
+      return true;
+    }).map((item) => ({
       ...item.product.toObject(),
       addedAt: item.addedAt,
       productId: item.product._id,

@@ -1,5 +1,5 @@
-.cart-count-link { position: relative; }
-.cart-count-badge {
+.cart-count-link, .wishlist-count-link { position: relative; }
+.cart-count-badge, .wishlist-count-badge {
   position: absolute;
   top: -6px;
   right: 0;
@@ -12,4 +12,5 @@
   text-align: center;
   font: 11px/18px Poppins-Regular, sans-serif;
 }
-.cart-count-badge[hidden] { display: none; }
+.cart-count-badge[hidden], .wishlist-count-badge[hidden] { display: none; }
+.card > [data-wishlist-toggle] { align-self: flex-end; margin: 0 15px 12px; }

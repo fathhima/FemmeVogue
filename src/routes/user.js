@@ -64,7 +64,9 @@ router.post('/login/reset-password',handleResetAccess,user.resetPassword)
 
 router.get('/shop',user.shop)
 
-router.post('/shop/wishlist/toggle/:id',checkSession,user.addToWishlist)
+router.get('/wishlist/state',user.wishlistState)
+
+router.post('/shop/wishlist/toggle/:id',user.addToWishlist)
 
 router.get('/product-detail/:id',user.detail)
 

@@ -44,7 +44,7 @@
                 <div class="price-container">
                   <p class="text-lg">
                     <span class="font-bold text-green-600">
-                      ₹<%= Math.floor(item.variants[0].price) %>
+                      <%= item.variants.length ? `₹${Math.floor(item.variants[0].price)}` : 'Price unavailable' %>
                     </span>
                   </p>
                 </div>
@@ -78,6 +78,7 @@
       const productId = btn.dataset.productId;
       try {
         await axios.delete(`/profile/wishlist/${productId}`);
+        window.refreshWishlist?.();
 
         Swal.fire({
           title: 'Success',
@@ -89,7 +90,7 @@
           location.reload(); 
         });
 
-        btn.closest('.bg-white').remove();
+        btn.closest('.wishlist-item').remove();
       } catch (error) {
         Swal.fire({
           title: 'Error',

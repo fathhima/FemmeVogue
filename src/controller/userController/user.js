@@ -1,4 +1,5 @@
 const User = require("../../models/user");
+const mongoose = require("mongoose");
 const Otp = require("../../models/otp");
 const { validateSignUpData } = require("../../utils/validation");
 const bcrypt = require("bcrypt");
@@ -447,70 +448,43 @@ const shop = async (req, res) => {
   }
 };
 
-const addToWishlist = async (req, res) => {
+const wishlistState = async (req, res) => {
+  if (!req.session.user?._id) return res.json({ loggedIn: false, productIds: [], count: 0 });
   try {
-      if (!req.session.user) {
-          return res.status(401).json({
-              success: false,
-              message: 'Please log in first'
-          });
-      }
-
-      const userId = req.session.user._id;
-      const productId = new mongoose.Types.ObjectId(req.params.id);
-
-      // Check if the product is already in the user's wishlist
-      const wishlistItem = await User.findOne(
-          { _id: userId, 'wishlist.product': productId }
-      );
-
-      let updateResult;
-      let added;
-
-      if (wishlistItem) {
-          // Remove from wishlist
-          updateResult = await User.findByIdAndUpdate(
-              userId,
-              { $pull: { wishlist: { product: productId } } },
-              { new: true }
-          );
-          added = false;
-      } else {
-          // Ensure atomic addition and avoid duplicates using $addToSet
-          updateResult = await User.findByIdAndUpdate(
-              userId,
-              { 
-                  $addToSet: { 
-                      wishlist: { 
-                          product: productId, 
-                          addedAt: new Date() 
-                      } 
-                  } 
-              },
-              { new: true }
-          );
-          added = true;
-      }
-
-      if (!updateResult) {
-          return res.status(404).json({
-              success: false,
-              message: 'User not found'
-          });
-      }
-
-      res.json({
-          success: true,
-          added,
-          message: added ? 'Added to wishlist' : 'Removed from wishlist'
-      });
-
+    const user = await User.findById(req.session.user._id)
+      .select('wishlist').populate({ path: 'wishlist.product', match: { isDeleted: false }, select: '_id' }).lean();
+    if (!user) return res.status(401).json({ message: 'Please log in again.' });
+    const productIds = [...new Set(user.wishlist.filter(item => item.product).map(item => String(item.product._id)))];
+    return res.json({ loggedIn: true, productIds, count: productIds.length });
   } catch (error) {
-      console.log(error);
-      res.status(500).json({
-          success: false,
-          message: 'Failed to update wishlist'
-      });
+    console.error('Failed to load wishlist:', error.message);
+    return res.status(500).json({ message: 'Could not load wishlist.' });
+  }
+};
+
+const addToWishlist = async (req, res) => {
+  if (!req.session.user?._id) return res.status(401).json({ success: false, message: 'Please log in first.' });
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid product.' });
+  try {
+    const productId = new mongoose.Types.ObjectId(req.params.id);
+    if (!(await products.exists({ _id: productId, isDeleted: false }))) {
+      return res.status(404).json({ success: false, message: 'Product not found.' });
+    }
+    // One atomic update toggles by product ID, even when requests overlap.
+    const list = { $ifNull: ['$wishlist', []] };
+    const updated = await User.findOneAndUpdate({ _id: req.session.user._id }, [{
+      $set: { wishlist: { $cond: [
+        { $in: [productId, { $map: { input: list, as: 'item', in: '$$item.product' } }] },
+        { $filter: { input: list, as: 'item', cond: { $ne: ['$$item.product', productId] } } },
+        { $concatArrays: [list, [{ product: productId, addedAt: new Date() }]] }
+      ] } }
+    }], { new: true });
+    if (!updated) return res.status(404).json({ success: false, message: 'User not found.' });
+    const added = updated.wishlist.some(item => String(item.product) === String(productId));
+    return res.json({ success: true, added, message: added ? 'Added to wishlist' : 'Removed from wishlist' });
+  } catch (error) {
+    console.error('Failed to update wishlist:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to update wishlist.' });
   }
 };
 
@@ -609,6 +583,7 @@ module.exports = {
   resetPassword,
   shop,
   addToWishlist,
+  wishlistState,
   detail,
   logout,
 };
