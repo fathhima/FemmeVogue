@@ -516,195 +516,108 @@ const placeOrderRazorPay = async (req, res) => {
 
 const verifyPlaceOrderRazorPay = async (req, res) => {
   try {
-      const {
-          razorpay_order_id,
-          razorpay_payment_id,
-          razorpay_signature,
-          orderId,
-          status,
-          error
-      } = req.body;
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, orderId, status } = req.body;
+    const userId = req.session.user._id;
+    const order = await Order.findOne({ _id: orderId, userId, paymentMethod: 'razorpay' });
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+    if (order.paymentRetryInProgress) return res.status(409).json({ success: false, message: 'A payment attempt is being prepared. Check My Orders.' });
+    if (!razorpay_order_id || razorpay_order_id !== order.razorpayOrderId) {
+      return res.status(409).json({ success: false, message: 'This payment attempt is no longer current.' });
+    }
+    if (order.paymentStatus === 'paid') return res.json({ success: true, orderId: order._id, status: 'success' });
+    if (!['pending', 'failed'].includes(order.paymentStatus)) {
+      return res.status(409).json({ success: false, message: 'This order cannot be paid.' });
+    }
+    if (!razorpay_payment_id) {
+      return res.status(409).json({ success: false, message: 'Payment status is not confirmed. Check My Orders or contact support before retrying.' });
+    }
 
-      if (status === 'failed') {
-          const order = await Order.findByIdAndUpdate(
-              orderId,
-              {
-                  orderStatus: 'failed',
-                  paymentStatus: 'failed',
-                  $push: {
-                      paymentHistory: {
-                          status: 'failed',
-                          razorpayOrderId: razorpay_order_id,
-                          razorpayPaymentId: razorpay_payment_id || null,
-                          error: error || 'Payment failed',
-                          timestamp: new Date()
-                      }
-                  }
-              },
-              { new: true }
-          );
-
-          await Cart.deleteMany({ userId: order.userId });
-
-          return res.json({
-              success: true,
-              orderId: orderId,
-              status: 'failed'
-          });
+    if (status !== 'failed') {
+      const expected = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+        .update(order.razorpayOrderId + '|' + razorpay_payment_id).digest('hex');
+      const actual = typeof razorpay_signature === 'string' ? razorpay_signature : '';
+      const expectedBuffer = Buffer.from(expected, 'utf8');
+      const actualBuffer = Buffer.from(actual, 'utf8');
+      if (actualBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(actualBuffer, expectedBuffer)) {
+        return res.status(400).json({ success: false, message: 'Payment signature could not be verified.' });
       }
+    }
 
-      const sign = razorpay_order_id + "|" + razorpay_payment_id;
-      const expectedSign = crypto
-          .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-          .update(sign)
-          .digest("hex");
-
-      if (razorpay_signature !== expectedSign) {
-          await Order.findByIdAndUpdate(orderId, {
-              orderStatus: 'failed',
-              paymentStatus: 'failed',
-              $push: {
-                  paymentHistory: {
-                      status: 'failed',
-                      razorpayOrderId: razorpay_order_id,
-                      razorpayPaymentId: razorpay_payment_id,
-                      error: 'Invalid payment signature',
-                      timestamp: new Date()
-                  }
-              }
-          });
-
-          return res.json({
-              success: true,
-              orderId: orderId,
-              status: 'failed'
-          });
-      }
-
-      const payment = await razorpay.payments.fetch(razorpay_payment_id);
-      
-      if (payment.status !== 'captured') {
-          await Order.findByIdAndUpdate(orderId, {
-              paymentStatus: 'failed',
-              orderStatus: 'failed',
-              $push: {
-                  paymentHistory: {
-                      status: 'failed',
-                      razorpayOrderId: razorpay_order_id,
-                      razorpayPaymentId: razorpay_payment_id,
-                      error: `Payment not captured. Status: ${payment.status}`,
-                      timestamp: new Date()
-                  }
-              }
-          });
-
-          return res.json({
-              success: true,
-              orderId: orderId,
-              status: 'failed'
-          });
-      }
-
-      const order = await Order.findByIdAndUpdate(
-          orderId,
-          {
-              orderStatus: 'processing',
-              paymentStatus: 'paid',
-              $push: {
-                  paymentHistory: {
-                      status: 'success',
-                      razorpayOrderId: razorpay_order_id,
-                      razorpayPaymentId: razorpay_payment_id,
-                      amount: payment.amount / PAISE_PER_RUPEE,
-                      timestamp: new Date()
-                  }
-              }
-          },
-          { new: true }
-      );
-
-      for (const item of order.items) {
-          await ProductVariant.findByIdAndUpdate(item.variantId, {
-              $inc: { stock: -item.quantity }
-          });
-      }
-
-      await Cart.deleteMany({ userId: order.userId });
-
-      res.json({
-          success: true,
-          orderId: orderId,
-          status: 'success'
-      });
-
+    const payment = await razorpay.payments.fetch(razorpay_payment_id);
+    if (payment.order_id !== order.razorpayOrderId || payment.currency !== 'INR' || payment.amount !== Math.round(order.finalTotal * PAISE_PER_RUPEE)) {
+      return res.status(409).json({ success: false, message: 'Payment does not match this order.' });
+    }
+    const isPaid = payment.status === 'captured';
+    const isFailed = payment.status === 'failed';
+    if (!isPaid && !isFailed) {
+      return res.status(409).json({ success: false, message: 'Payment is not yet confirmed. Check My Orders before retrying.' });
+    }
+    if (isFailed && (order.paymentStatus === 'failed' || order.paymentHistory.some(entry => entry.status === 'failed' && entry.razorpayPaymentId === razorpay_payment_id))) {
+      return res.json({ success: true, orderId: order._id, status: 'failed' });
+    }
+    // The initial order already reserved stock. Guard the transition so repeated
+    // callbacks cannot deduct it again or move a paid order back to failed.
+    const updated = await Order.findOneAndUpdate(
+      { _id: order._id, userId, razorpayOrderId: order.razorpayOrderId, paymentRetryInProgress: { $ne: true }, paymentStatus: { $in: ['pending', 'failed'] } },
+      { $set: { orderStatus: isPaid ? 'processing' : 'failed', paymentStatus: isPaid ? 'paid' : 'failed' },
+        $push: { paymentHistory: { status: isPaid ? 'success' : 'failed', razorpayOrderId: order.razorpayOrderId,
+          razorpayPaymentId: razorpay_payment_id, amount: payment.amount / PAISE_PER_RUPEE,
+          error: isFailed ? (payment.error_description || 'Payment failed') : undefined, timestamp: new Date() } } },
+      { new: true, runValidators: true }
+    );
+    if (!updated) {
+      const current = await Order.findOne({ _id: order._id, userId });
+      if (current && current.paymentStatus === 'paid') return res.json({ success: true, orderId: current._id, status: 'success' });
+      return res.status(409).json({ success: false, message: 'Order status changed. Check My Orders.' });
+    }
+    return res.json({ success: true, orderId: updated._id, status: isPaid ? 'success' : 'failed' });
   } catch (error) {
-      console.error('Verify payment error:', error);
-      res.status(500).json({
-          success: false,
-          message: 'Payment verification failed',
-          error: error.message
-      });
+    console.error('Verify Razorpay payment error:', error.message || error);
+    return res.status(500).json({ success: false, message: 'Payment could not be confirmed. Check My Orders or contact support before retrying.' });
   }
 };
 
 const retryFailedPayment = async (req, res) => {
+  let lockedOrder;
   try {
-      const { orderId } = req.body;
-      const userId = req.session.user._id;
-
-      const order = await Order.findOne({ _id: orderId, userId });
-      
-      if (!order) {
-          return res.status(404).json({
-              success: false,
-              message: 'Order not found'
-          });
+    const { orderId } = req.body;
+    const userId = req.session.user._id;
+    const order = await Order.findOne({ _id: orderId, userId, paymentMethod: 'razorpay' });
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+    if (order.paymentStatus !== 'failed' || order.orderStatus !== 'failed') {
+      return res.status(409).json({ success: false, message: 'Only failed orders can be retried.' });
+    }
+    // Check every known provider order before allowing a new payment attempt.
+    const attemptIds = [...new Set([order.razorpayOrderId, ...order.paymentAttempts.map(attempt => attempt.razorpayOrderId)].filter(Boolean))];
+    for (const id of attemptIds) {
+      const result = await razorpay.orders.fetchPayments(id);
+      if (!Array.isArray(result.items) || result.items.length === 0 || result.items.some(payment => payment.status !== 'failed')) {
+        return res.status(409).json({ success: false, message: 'A previous payment is not confirmed as failed. Contact support before retrying.' });
       }
-
-      if (order.paymentStatus !== 'failed') {
-          return res.status(400).json({
-              success: false,
-              message: 'Payment retry is only available for failed payments'
-          });
-      }
-
-      const receiptId = `retry_${orderId.slice(0, 20)}_${Date.now().toString().slice(0, 10)}`;
-
-      const razorpayOrder = await razorpay.orders.create({
-          amount: order.finalTotal * PAISE_PER_RUPEE,
-          currency: 'INR',
-          receipt: receiptId,
-          notes: {
-              userId: userId.toString(),
-              orderId: orderId
-          }
-      });
-
-      await Order.findByIdAndUpdate(orderId, {
-          $push: {
-              paymentAttempts: {
-                  razorpayOrderId: razorpayOrder.id,
-                  attemptedAt: new Date()
-              }
-          }
-      });
-
-      res.json({
-          success: true,
-          key_id: process.env.RAZORPAY_KEY_ID,
-          order: {
-              id: razorpayOrder.id,
-              amount: razorpayOrder.amount,
-              currency: razorpayOrder.currency
-          }
-      });
-
+    }
+    lockedOrder = await Order.findOneAndUpdate(
+      { _id: orderId, userId, paymentStatus: 'failed', orderStatus: 'failed', razorpayOrderId: order.razorpayOrderId },
+      { $set: { paymentStatus: 'pending', orderStatus: 'pending', paymentRetryInProgress: true } }, { new: true }
+    );
+    if (!lockedOrder) return res.status(409).json({ success: false, message: 'The order has changed. Refresh My Orders.' });
+    const razorpayOrder = await razorpay.orders.create({
+      amount: Math.round(order.finalTotal * PAISE_PER_RUPEE), currency: 'INR',
+      receipt: 'retry_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex'),
+      notes: { userId: userId.toString(), orderId: orderId.toString() }
+    });
+    const recorded = await Order.updateOne({ _id: orderId, userId, paymentStatus: 'pending' }, {
+      $set: { razorpayOrderId: razorpayOrder.id, paymentRetryInProgress: false },
+      $push: { paymentAttempts: { razorpayOrderId: razorpayOrder.id, attemptedAt: new Date() } }
+    });
+    if (recorded.matchedCount !== 1) throw new Error('Could not save the retry attempt');
+    lockedOrder = null;
+    return res.json({ success: true, key_id: process.env.RAZORPAY_KEY_ID,
+      order: { id: razorpayOrder.id, amount: razorpayOrder.amount, currency: razorpayOrder.currency } });
   } catch (error) {
-      console.error('Retry Razorpay payment error:', error);
-      res.status(500).json({
-          success: false,
-          message: 'Failed to initiate payment retry'
-      });
+    // A timeout may mean the provider created an order. Leave its state pending
+    // for reconciliation rather than enabling another potentially duplicate retry.
+    console.error('Retry Razorpay payment error:', error.message || error);
+    return res.status(500).json({ success: false, message: 'Could not confirm the retry. Check My Orders or contact support.' });
   }
 };
 

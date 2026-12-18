@@ -7,7 +7,7 @@
     "start": "nodemon src/app.js",
     "start1": "node src/app.js",
     "migrate:google-id-index": "node scripts/migrate-google-id-index.js",
-    "test": "node test/catalog.test.js"
+    "test": "node test/catalog.test.js && node test/payment.test.js"
   },
   "author": "fathima",
   "license": "ISC",

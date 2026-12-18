@@ -87,7 +87,7 @@ const orderSchema = new mongoose.Schema({
     },
     orderStatus: {
         type: String,
-        enum: ['pending', 'processing', 'shipped', 'delivered', 'cancelled','Return_Requested','Return_Approved','Return_Rejected','returned'],
+        enum: ['pending', 'processing', 'failed', 'shipped', 'delivered', 'cancelled','Return_Requested','Return_Approved','Return_Rejected','returned'],
         default: 'pending'
     },
     subtotal: {
@@ -138,6 +138,10 @@ const orderSchema = new mongoose.Schema({
     razorpayOrderId: {
         type: String,
     },
+    paymentRetryInProgress: {
+        type: Boolean,
+        default: false
+    },
     paymentAttempts: [{
         razorpayOrderId: {
             type: String,
@@ -146,6 +150,14 @@ const orderSchema = new mongoose.Schema({
             type: Date,
             default: Date.now
         }
+    }],
+    paymentHistory: [{
+        status: { type: String, enum: ['success', 'failed'] },
+        razorpayOrderId: String,
+        razorpayPaymentId: String,
+        amount: Number,
+        error: String,
+        timestamp: { type: Date, default: Date.now }
     }],
     walletAmountUsed: {
         type: Number,

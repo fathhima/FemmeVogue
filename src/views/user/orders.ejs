@@ -722,14 +722,17 @@
             throw new Error(response.data.message);
         }
 
+        let retryResultReceived = false;
         const options = {
             key: response.data.key_id,
             amount: response.data.order.amount,
             currency: response.data.order.currency,
+            retry: { enabled: false },
             name: 'Your Store Name',
             description: 'Order Payment Retry',
             order_id: response.data.order.id,
             handler: async function(response) {
+                retryResultReceived = true;
                 try {
                     const verifyResponse = await axios.post('/checkout/verify-razorpay-payment', {
                         razorpay_order_id: response.razorpay_order_id,
@@ -740,7 +743,7 @@
                         isRetry: true
                     });
 
-                    if (verifyResponse.data.success) {
+                    if (verifyResponse.data.success && verifyResponse.data.status === 'success') {
                         await Swal.fire({
                             icon: 'success',
                             title: 'Payment Successful!',
@@ -749,6 +752,9 @@
                             showConfirmButton: false
                         });
                         
+                        window.location.reload();
+                    } else {
+                        await Swal.fire({ icon: 'error', title: 'Payment failed', text: 'You can retry from My Orders.' });
                         window.location.reload();
                     }
                 } catch (error) {
@@ -763,17 +769,39 @@
             },
             modal: {
                 ondismiss: async function() {
-                    Swal.fire({
+                    if (retryResultReceived) return;
+                    await Swal.fire({
                         icon: 'warning',
-                        title: 'Payment Cancelled',
-                        text: 'You cancelled the payment retry.',
+                        title: 'Payment not confirmed',
+                        text: 'Check your order status or contact support before trying again.',
                         confirmButtonColor: '#3085d6'
                     });
+                    window.location.reload();
                 }
             },
         };
 
         const razorpay = new Razorpay(options);
+        razorpay.on('payment.failed', async function (failure) {
+            if (retryResultReceived) return;
+            retryResultReceived = true;
+            razorpay.close();
+            try {
+                const result = await axios.post('/checkout/verify-razorpay-payment', {
+                    orderId,
+                    razorpay_order_id: failure.error?.metadata?.order_id || response.data.order.id,
+                    razorpay_payment_id: failure.error?.metadata?.payment_id,
+                    status: 'failed'
+                });
+                await Swal.fire({ icon: result.data.status === 'failed' ? 'error' : 'success',
+                    title: result.data.status === 'failed' ? 'Payment failed' : 'Payment received',
+                    text: result.data.status === 'failed' ? 'You can retry from My Orders.' : 'Check your order status.' });
+            } catch (error) {
+                await Swal.fire({ icon: 'warning', title: 'Payment not confirmed',
+                    text: 'Check your order status or contact support before retrying.' });
+            }
+            window.location.reload();
+        });
         razorpay.open();
 
     } catch (error) {
