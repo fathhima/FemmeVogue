@@ -83,6 +83,7 @@
                                 <select class="form-select d-inline-block w-auto me-2" id="statusFilter">
                                     <option value="all">All Orders</option>
                                     <option value="pending">Pending</option>
+                                    <option value="failed">Failed</option>
                                     <option value="processing">Processing</option>
                                     <option value="shipped">Shipped</option>
                                     <option value="delivered">Delivered</option>
@@ -142,35 +143,18 @@
                                             <td>
                                                 <%= order.paymentMethod.toUpperCase() %><br>
                                                     <span
-                                                        class="badge bg-<%= order.paymentStatus === 'pending' ? 'warning' : 'success' %>">
+                                                        class="badge bg-<%= ['paid', 'completed'].includes(order.paymentStatus) ? 'success' : order.paymentStatus === 'failed' ? 'danger' : 'warning' %>">
                                                         <%= order.paymentStatus %>
                                                     </span>
                                             </td>
                                             <td>
-                                                <% if(order.orderStatus !=='Return_Approved' && order.orderStatus
-                                                    !=='Return_Rejected' && order.orderStatus !=='Return_Requested' ){
-                                                    %>
+                                                <% const allowed = allowedOrderStatuses(order); %>
                                                     <select class="form-select form-select-sm status-select"
                                                         data-order-id="<%= order._id %>"
-                                                        <%=order.orderStatus==='cancelled' ? 'disabled' : '' %>>
-                                                        <option value="pending" <%=order.orderStatus==='pending'
-                                                            ? 'selected' : '' %>>Pending</option>
-                                                        <option value="processing" <%=order.orderStatus==='processing'
-                                                            ? 'selected' : '' %>>Processing</option>
-                                                        <option value="shipped" <%=order.orderStatus==='shipped'
-                                                            ? 'selected' : '' %>>Shipped</option>
-                                                        <option value="delivered" <%=order.orderStatus==='delivered'
-                                                            ? 'selected' : '' %>>Delivered</option>
-                                                        <option value="cancelled" <%=order.orderStatus==='cancelled'
-                                                            ? 'selected' : '' %>>Cancelled</option>
+                                                        <%= allowed.length ? '' : 'disabled' %>>
+                                                        <option value="<%= order.orderStatus %>" selected><%= order.orderStatus.replace(/_/g, ' ') %></option>
+                                                        <% allowed.forEach(status => { %><option value="<%= status %>"><%= status %></option><% }); %>
                                                     </select>
-                                                    <% } else if(order.orderStatus=='Return_Requested' ) { %>
-                                                        <p class="text-muted">Return Requested</p>
-                                                        <% } else if(order.orderStatus=='Return_Approved' ) { %>
-                                                            <p class="text-muted">Return Approved</p>
-                                                            <% } else { %>
-                                                                <p class="text-muted">Return Rejected</p>
-                                                                <% } %>
                                             </td>
                                             <td>
                                                 <%= new Date(order.orderedAt).toLocaleDateString() %>
@@ -390,9 +374,9 @@
 
                     // If delivered is selected, disable the cancelled option
                     if (newStatus === 'delivered') {
-                        cancelledOption.disabled = true;
+                        if (cancelledOption) cancelledOption.disabled = true;
                     } else {
-                        cancelledOption.disabled = false;
+                        if (cancelledOption) cancelledOption.disabled = false;
                     }
 
                     updateOrderStatus(orderId, newStatus, this);
@@ -457,6 +441,7 @@
                 setLoading(selectElement, true);
                 await axios.put(`/admin/orders/${orderId}/status`, { status });
                 showToast('Success', 'Order status updated successfully');
+                window.location.reload();
 
                 // If status is changed to delivered, disable all future changes
                 if (status === 'delivered') {
@@ -468,7 +453,7 @@
                 }
             } catch (error) {
                 console.error('Error:', error);
-                showToast('Error', 'Failed to update order status', true);
+                showToast('Error', error.response?.data?.error || 'Failed to update order status', true);
                 selectElement.value = previousValue;
             } finally {
                 setLoading(selectElement, false);
@@ -495,7 +480,12 @@
             );
         }
 
-        // Update the viewOrderDetails function to include status select for each item
+        function escapeOrderText(value) {
+            const element = document.createElement('span');
+            element.textContent = value == null ? '' : String(value);
+            return element.innerHTML;
+        }
+
         async function viewOrderDetails(orderId) {
             const modal = new bootstrap.Modal(document.getElementById('orderDetailsModal'));
             const loadingState = document.getElementById('modalLoadingState');
@@ -510,10 +500,10 @@
 
                 // Populate shipping information
                 document.getElementById('shippingInfo').innerHTML = `
-            <p><strong>Name:</strong> ${order.shippingAddress.name}</p>
-            <p><strong>Address:</strong> ${order.shippingAddress.addressLine}</p>
-            <p><strong>Phone:</strong> ${order.shippingAddress.phone}</p>
-            <p><strong>Address Type:</strong> ${order.shippingAddress.addressType}</p>
+            <p><strong>Name:</strong> ${escapeOrderText(order.shippingAddress?.name)}</p>
+            <p><strong>Address:</strong> ${escapeOrderText(order.shippingAddress?.addressLine)}</p>
+            <p><strong>Phone:</strong> ${escapeOrderText(order.shippingAddress?.phone)}</p>
+            <p><strong>Address Type:</strong> ${escapeOrderText(order.shippingAddress?.addressType)}</p>
         `;
 
                 // Populate order summary
@@ -534,36 +524,32 @@
                 <div class="card-body">
                     <div class="row align-items-center">
                         <div class="col-md-2">
-                            <img src="/${item.productId.image[0]}" 
-                                 alt="${item.productId.brandName}"
-                                 class="img-fluid">
+                            ${item.productId?.image?.[0] ? `<img src="/${escapeOrderText(item.productId.image[0])}" alt="${escapeOrderText(item.productId.brandName)}" class="img-fluid">` : '<span class="text-muted">Image unavailable</span>'}
                         </div>
                         <div class="col-md-4">
-                            <h6 class="card-title mb-1">${item.productId.brandName}</h6>
+                            <h6 class="card-title mb-1">${escapeOrderText(item.productId?.brandName || 'Product unavailable')}</h6>
                             <p class="card-text mb-0">
-                                <small class="text-muted">Size: ${item.variantId.size}</small><br>
-                                <small class="text-muted">Color: ${item.variantId.color}</small>
+                                <small class="text-muted">Size: ${escapeOrderText(item.variantId?.size || 'Unavailable')}</small><br>
+                                <small class="text-muted">Color: ${escapeOrderText(item.variantId?.color || 'Unavailable')}</small>
                             </p>
                             <p class="card-text">
-                                Price: ₹${item.variantId.price} × ${item.quantity} = ₹${item.price}
+                                Price: ₹${Number(item.price).toFixed(2)} × ${item.quantity} = ₹${(Number(item.price) * item.quantity).toFixed(2)}
                             </p>
                         </div>
                         <div class="col-md-3">
-                            ${order.orderStatus !== 'cancelled' && order.orderStatus !== 'delivered' && !item.cancelled ? `
+                            ${(item.allowedStatuses || []).length ? `
                                 <select class="form-select form-select-sm item-status-select" 
                                         data-order-id="${order._id}"
                                         data-item-id="${item._id}"
                                         ${order.orderStatus === 'cancelled' || order.orderStatus === 'delivered' ? 'disabled' : ''}>
-                                    <option value="pending" ${(item.status || 'pending') === 'pending' ? 'selected' : ''}>Pending</option>
-                                    <option value="processing" ${(item.status || order.orderStatus) === 'processing' ? 'selected' : ''}>Processing</option>
-                                    <option value="shipped" ${(item.status || order.orderStatus) === 'shipped' ? 'selected' : ''}>Shipped</option>
-                                    <option value="delivered" ${(item.status || order.orderStatus) === 'delivered' ? 'selected' : ''}>Delivered</option>
+                                    <option value="${item.status}" selected>${item.status}</option>
+                                    ${item.allowedStatuses.map(status => `<option value="${status}">${status}</option>`).join('')}
                                 </select>
-                            ` : '<span class="badge bg-danger">Cancelled</span>'}
+                            ` : `<span class="badge bg-secondary">${item.cancelled ? 'cancelled' : item.status}</span>`}
                         </div>
                         <div class="col-md-3 text-md-end">
                             <span class="badge bg-secondary">Qty: ${item.quantity}</span>
-                            ${!item.cancelled && order.orderStatus !== 'delivered' && order.orderStatus !== 'cancelled' ? `
+                            ${item.variantId && order.paymentMethod === 'cod' && !order.appliedCoupon && ['pending', 'processing'].includes(order.orderStatus) && !item.cancelled && ['pending', 'processing'].includes(item.status) ? `
                                 <button class="btn btn-danger btn-sm mt-2" 
                                         onclick="cancelOrderItem('${order._id}', '${item._id}')">
                                     Cancel Item
@@ -623,21 +609,10 @@
                 await axios.put(`/admin/orders/${orderId}/items/${itemId}/status`, { status });
                 showToast('Success', 'Item status updated successfully');
 
-                // If all items have the same status, update the overall order status
-                const { data: order } = await axios.get(`/admin/orders/${orderId}`);
-                const nonCancelledItems = order.items.filter(item => !item.cancelled);
-                const allSameStatus = nonCancelledItems.every(item => item.status === status);
-
-                if (allSameStatus) {
-                    const orderStatusSelect = document.querySelector(`.status-select[data-order-id="${orderId}"]`);
-                    if (orderStatusSelect) {
-                        orderStatusSelect.value = status;
-                        await updateOrderStatus(orderId, status, orderStatusSelect);
-                    }
-                }
+                window.location.reload();
             } catch (error) {
                 console.error('Error:', error);
-                showToast('Error', 'Failed to update item status', true);
+                showToast('Error', error.response?.data?.error || 'Failed to update item status', true);
                 selectElement.value = previousValue;
             } finally {
                 setLoading(selectElement, false);
@@ -683,19 +658,16 @@
                 <td>₹${order.finalTotal}</td>
                 <td>
                     ${order.paymentMethod.toUpperCase()}<br>
-                    <span class="badge bg-${order.paymentStatus === 'pending' ? 'warning' : 'success'}">
+                    <span class="badge bg-${['paid', 'completed'].includes(order.paymentStatus) ? 'success' : order.paymentStatus === 'failed' ? 'danger' : 'warning'}">
                         ${order.paymentStatus}
                     </span>
                 </td>
                 <td>
                     <select class="form-select form-select-sm status-select" 
                             data-order-id="${order._id}"
-                            ${order.orderStatus === 'cancelled' || order.orderStatus === 'delivered' ? 'disabled' : ''}>
-                        <option value="pending" ${order.orderStatus === 'pending' ? 'selected' : ''}>Pending</option>
-                        <option value="processing" ${order.orderStatus === 'processing' ? 'selected' : ''}>Processing</option>
-                        <option value="shipped" ${order.orderStatus === 'shipped' ? 'selected' : ''}>Shipped</option>
-                        <option value="delivered" ${order.orderStatus === 'delivered' ? 'selected' : ''}>Delivered</option>
-                        <option value="cancelled" ${order.orderStatus === 'cancelled' ? 'selected' : ''}>Cancelled</option>
+                            ${order.allowedStatuses.length ? '' : 'disabled'}>
+                        <option value="${order.orderStatus}" selected>${order.orderStatus.replace(/_/g, ' ')}</option>
+                        ${order.allowedStatuses.map(status => `<option value="${status}">${status}</option>`).join('')}
                     </select>
                 </td>
                 <td>${new Date(order.orderedAt).toLocaleDateString()}</td>

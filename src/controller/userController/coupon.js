@@ -1,4 +1,7 @@
 const Coupon = require("../../models/coupon");
+const Cart = require('../../models/cart');
+const { calculateFinalPrice } = require('../../utils/offer');
+const { validateCoupon } = require('../../utils/coupon');
 
 const availableCoupons = async (req, res) => {
   try {
@@ -7,9 +10,9 @@ const availableCoupons = async (req, res) => {
       {
         $match: {
           isActive: true,
-          userSpecific: false,
-          // validUntil: { $gt: currentDate },
-          // validFrom: { $lt: currentDate },
+          userSpecific: { $ne: true },
+          validUntil: { $gte: currentDate },
+          validFrom: { $lte: currentDate },
           // $expr: { $gt: ["$usageLimit", "$usedCount"] },
         },
       },
@@ -25,37 +28,14 @@ const availableCoupons = async (req, res) => {
 const applyCoupon = async (req, res) => {
   try {
     const userId = req.session.user._id;
-    const { couponCode, cartTotal } = req.body;
-    const coupon = await Coupon.findOne({
-      name: couponCode.toUpperCase(),
-      isActive: true,
-    });
-    if (!coupon) {
-      return res.status(400).json({ message: "Invalid coupon code" });
-    }
-    const currentDate = new Date();
-    if (coupon.validFrom > currentDate) {
-      return res.status(400).json({ message: "Coupon is not yet active" });
-    }
-    if (coupon.validUntil < currentDate) {
-      return res.status(400).json({ message: "Coupon has expired" });
-    }
-    if (cartTotal < coupon.minimumPurchase) {
-      return res.status(400).json({
-        message: `Minimum purchase amount of ₹${coupon.minimumPurchase} required`,
-      });
-    }
-    const userUsage = coupon.usedBy.find(
-      (usage) => usage.userId.toString() === userId.toString()
-    );
-
-    if (userUsage) {
-      if (userUsage.useCount >= coupon.userLimit) {
-        return res.status(400).json({
-          message: `You've reached the maximum usage limit (${coupon.userLimit}) for this coupon`,
-        });
-      }
-    }
+    const { couponCode } = req.body;
+    const items = await Cart.find({ userId }).populate({ path: 'productId', populate: { path: 'category' } }).populate('variantId');
+    if (!items.length || items.some(item => !item.productId || !item.variantId)) return res.status(400).json({ message: 'Your cart is unavailable or empty.' });
+    const prices = await Promise.all(items.map(item => calculateFinalPrice(item.productId, item.variantId)));
+    const cartTotal = items.reduce((total, item, index) => total + prices[index].finalPrice * item.quantity, 0);
+    let coupon;
+    try { coupon = await validateCoupon(couponCode, userId, cartTotal); }
+    catch (error) { return res.status(400).json({ message: error.message }); }
     let discountAmount =
       coupon.discountType === "percentage"
         ? (cartTotal * coupon.discountAmount) / 100
@@ -64,6 +44,7 @@ const applyCoupon = async (req, res) => {
     if (coupon.maxDiscount && discountAmount > coupon.maxDiscount) {
       discountAmount = coupon.maxDiscount;
     }
+    discountAmount = Math.min(discountAmount, cartTotal);
 
     res.json({
       success: true,
@@ -98,11 +79,6 @@ const removeCoupon = async (req, res) => {
       return res
         .status(400)
         .json({ message: "Coupon not found or already inactive" });
-    }
-
-    if (coupon.usedCount > 0) {
-      coupon.usedCount -= 1;
-      await coupon.save();
     }
 
     res.json({ success: true, message: "Coupon removed successfully" });

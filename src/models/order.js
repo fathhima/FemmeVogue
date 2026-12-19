@@ -25,6 +25,8 @@ const orderSchema = new mongoose.Schema({
             type: Number,
             required: true
         },
+        originalPrice: Number,
+        discountAmount: Number,
         cancelled: {
             type: Boolean,
             default: false

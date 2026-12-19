@@ -9,6 +9,7 @@ const {validateCoupon} = require('../../utils/coupon')
 const Coupon = require('../../models/coupon')
 const Razorpay = require('razorpay')
 const crypto = require('crypto')
+const mongoose = require('mongoose');
 const { SHIPPING_CHARGE, PAISE_PER_RUPEE } = require('../../config/constants');
 
 const razorpay = new Razorpay({
@@ -63,6 +64,7 @@ const loadPayment = async (req, res) => {
       {
         $match: {
           isActive: true,
+          userSpecific: { $ne: true },
           validUntil: { $gt: currentDate },
           validFrom: { $lt: currentDate },
           minimumPurchase: { $lte: subtotal }
@@ -77,7 +79,7 @@ const loadPayment = async (req, res) => {
                   input: { $ifNull: ['$usedBy', []] },
                   as: 'usage',
                   cond: { 
-                    $eq: ['$$usage.userId', user._id]
+                    $eq: ['$$usage.userId', new mongoose.Types.ObjectId(user._id)]
                   }
                 }
               },
@@ -89,7 +91,7 @@ const loadPayment = async (req, res) => {
       {
         $addFields: {
           userUseCount: {
-            $size: '$userUsage'
+            $sum: '$userUsage.useCount'
           }
         }
       },
@@ -210,6 +212,7 @@ const placeOrderCod = async (req, res) => {
           couponDiscount = coupon.maxDiscount;
         }
 
+        couponDiscount = Math.min(couponDiscount, subtotal);
         finalTotal -= couponDiscount;
 
         const userUsage = coupon.usedBy.find(
@@ -240,7 +243,7 @@ const placeOrderCod = async (req, res) => {
 
         appliedCoupon = coupon._id;
       } catch (error) {
-        console.log("Coupon validation failed:", error.message);
+        return res.status(400).json({ success: false, message: 'Coupon could not be applied. Please review your order.' });
       }
     }
 
@@ -421,6 +424,7 @@ const placeOrderRazorPay = async (req, res) => {
           couponDiscount = coupon.maxDiscount;
         }
 
+        couponDiscount = Math.min(couponDiscount, subtotal);
         finalTotal -= couponDiscount;
 
         const userUsage = coupon.usedBy.find(
@@ -451,7 +455,7 @@ const placeOrderRazorPay = async (req, res) => {
 
         appliedCoupon = coupon._id;
       } catch (error) {
-        console.log("Coupon validation failed:", error.message);
+        return res.status(400).json({ success: false, message: 'Coupon could not be applied. Please review your order.' });
       }
     }
 
@@ -699,6 +703,7 @@ const placeOrderWallet = async (req, res) => {
           couponDiscount = coupon.maxDiscount;
         }
 
+        couponDiscount = Math.min(couponDiscount, subtotal);
         finalTotal -= couponDiscount;
 
         const userUsage = coupon.usedBy.find(
@@ -729,7 +734,7 @@ const placeOrderWallet = async (req, res) => {
 
         appliedCoupon = coupon._id;
       } catch (error) {
-        console.log("Coupon validation failed:", error.message);
+        return res.status(400).json({ success: false, message: 'Coupon could not be applied. Please review your order.' });
       }
     }
 

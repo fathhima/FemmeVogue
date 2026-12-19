@@ -145,8 +145,7 @@
 
                                                                 <!-- Purchase Limits -->
                                                                 <div class="col-md-6">
-                                                                    <label class="form-label">Minimum Purchase
-                                                                        Amount</label>
+                                                                    <label class="form-label">Minimum Unit Price</label>
                                                                     <input type="number" class="form-control"
                                                                         name="minPurchaseAmount" min="0">
                                                                 </div>
@@ -268,6 +267,14 @@
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
     <script>
+        const offerProducts = <%- JSON.stringify(products.map(({ _id, brandName }) => ({ _id: String(_id), brandName }))).replace(/</g, '\\u003c') %>;
+        const offerCategories = <%- JSON.stringify(categories.map(({ _id, name }) => ({ _id: String(_id), name }))).replace(/</g, '\\u003c') %>;
+
+        function escapeOfferText(value) {
+            const element = document.createElement('span');
+            element.textContent = value == null ? '' : String(value);
+            return element.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
         document.addEventListener('DOMContentLoaded', function () {
             initializeDateInputs();
             initializeDataTable();
@@ -431,7 +438,7 @@
                 <div class="row g-3">
                     <div class="col-md-6" style="display: flex;flex-direction: column;/* justify-content: start; */align-items: start;">
                         <label class="form-label">Offer Name</label>
-                        <input type="text" class="form-control" name="name" value="${offer.name}" required>
+                        <input type="text" class="form-control" name="name" value="${escapeOfferText(offer.name)}" required>
                     </div>
                     <div class="col-md-6" style="display: flex;flex-direction: column;/* justify-content: start; */align-items: start;">
                         <label class="form-label">Offer Type</label>
@@ -443,11 +450,12 @@
                         <div class="col-md-12" style="display: flex;flex-direction: column;/* justify-content: start; */align-items: start;">
                             <label class="form-label">Select ${offer.type}</label>
                             <select class="form-select" name="applicableFor" required>
-                                ${offer.type === 'product' ? window.products.map(p =>
-                    `<option value="${p._id}" ${p._id === offer.applicableFor ? 'selected' : ''}>${p.brandName}</option>`
+                                ${(offer.type === 'product' ? offerProducts : offerCategories).some(item => item._id === offer.applicableFor) ? '' : `<option value="${escapeOfferText(offer.applicableFor)}" selected>Current selection (unavailable)</option>`}
+                                ${offer.type === 'product' ? offerProducts.map(p =>
+                    `<option value="${p._id}" ${p._id === offer.applicableFor ? 'selected' : ''}>${escapeOfferText(p.brandName)}</option>`
                 ).join('') : ''}
-                                ${offer.type === 'category' ? window.categories.map(c =>
-                    `<option value="${c._id}" ${c._id === offer.applicableFor ? 'selected' : ''}>${c.name}</option>`
+                                ${offer.type === 'category' ? offerCategories.map(c =>
+                    `<option value="${c._id}" ${c._id === offer.applicableFor ? 'selected' : ''}>${escapeOfferText(c.name)}</option>`
                 ).join('') : ''}
                             </select>
                         </div>
@@ -466,7 +474,7 @@
                     </div>
 
                     <div class="col-md-6" style="display: flex;flex-direction: column;/* justify-content: start; */align-items: start;">
-                        <label class="form-label">Minimum Purchase Amount</label>
+                        <label class="form-label">Minimum Unit Price</label>
                         <input type="number" class="form-control" name="minPurchaseAmount" value="${offer.minPurchaseAmount || 0}" min="0">
                     </div>
                     <div class="col-md-6" style="display: flex;flex-direction: column;/* justify-content: start; */align-items: start;">
@@ -495,6 +503,7 @@
                     width: '800px',
                     preConfirm: () => {
                         const form = document.getElementById('editOfferForm');
+                        if (!form.reportValidity()) return false;
                         const formData = new FormData(form);
                         const data = {};
                         formData.forEach((value, key) => {

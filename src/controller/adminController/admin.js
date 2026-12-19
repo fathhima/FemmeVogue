@@ -8,6 +8,7 @@ const productVariant = require("../../models/productVarients");
 const Orders = require("../../models/order");
 const Wallet = require('../../models/wallet')
 const { validateSignUpData } = require("../../utils/validation");
+const { allowedOrderStatuses, allowedItemStatuses } = require('../../utils/orderStatus');
 
 const loadLogin = async (req, res) => {
   res.render("admin/login");
@@ -360,8 +361,8 @@ const loadOrders = async (req, res) => {
   const limit = 4
   const skip = (page - 1) * limit
 
-  const totalProducts = await Products.countDocuments();
-  const totalPages = Math.ceil(totalProducts / limit);
+  const totalOrders = await Orders.countDocuments();
+  const totalPages = Math.ceil(totalOrders / limit);
 
   const orders = await Orders.find({}).skip(skip).limit(limit).sort({createdAt: -1})
   res.render("admin/orders", { 
@@ -373,6 +374,7 @@ const loadOrders = async (req, res) => {
       hasPrevPage: page > 1,
       nextPage: page + 1,
       prevPage: page - 1,
+      allowedOrderStatuses,
    });
 };
 
@@ -397,9 +399,13 @@ const filterOrders = async (req, res) => {
           case 'cancelled':
               query.orderStatus = 'cancelled';
               break;
+          case 'failed':
+              query.orderStatus = 'failed';
+              break;
       }
 
-      const orders = await Orders.find(query).sort({ createdAt: -1 });
+      const orders = await Orders.find(query).sort({ createdAt: -1 }).lean();
+      orders.forEach(order => { order.allowedStatuses = allowedOrderStatuses(order); });
       res.status(200).json({
           success: true,
           orders
@@ -424,7 +430,9 @@ const orderDetails = async (req, res) => {
       return res.status(404).json({ error: "Order not found" });
     }
 
-    res.json(order);
+    const data = order.toObject();
+    data.items.forEach(item => { item.allowedStatuses = allowedItemStatuses(data, item); });
+    res.json(data);
   } catch (error) {
     console.error("Get order details error:", error);
     res.status(500).json({ error: "Failed to fetch order details" });
@@ -432,96 +440,81 @@ const orderDetails = async (req, res) => {
 };
 
 const orderStatus = async (req, res) => {
+  let session;
   try {
     const { id } = req.params;
     const { status } = req.body;
-
-    const validStatuses = [
-      "pending",
-      "processing",
-      "shipped",
-      "delivered",
-      "cancelled",
-    ];
-    if (!validStatuses.includes(status)) {
-      return res.status(400).json({ error: "Invalid status" });
+    const order = await Orders.findById(id);
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (!allowedOrderStatuses(order).includes(status)) {
+      return res.status(400).json({ error: 'This status change is not allowed for the current payment and order status.' });
     }
-
-    const order = await Orders.findById(id).populate("items.variantId");
-    if (!order) {
-      return res.status(404).json({ error: "Order not found" });
-    }
-
-    if (order.orderStatus === "cancelled") {
-      return res.status(400).json({ error: "Cannot update cancelled order" });
-    }
-    if (status === "cancelled") {
-      for (const item of order.items) {
-        if (item.variantId) {
-          item.variantId.stock += item.quantity;
-          await item.variantId.save();
+    const filter = { _id: id, orderStatus: order.orderStatus, paymentStatus: order.paymentStatus, __v: order.__v };
+    const set = { orderStatus: status };
+    if (status === 'delivered' && order.paymentMethod === 'cod') set.paymentStatus = 'completed';
+    if (status === 'cancelled') {
+      session = await Orders.db.startSession();
+      await session.withTransaction(async () => {
+        const result = await Orders.updateOne(filter, { $set: { ...set, paymentStatus: 'cancelled', 'items.$[item].status': 'cancelled', 'items.$[item].cancelled': true }, $inc: { __v: 1 } },
+          { session, arrayFilters: [{ 'item.cancelled': { $ne: true }, 'item.status': { $ne: 'cancelled' } }] });
+        if (result.modifiedCount !== 1) throw new Error('Order changed. Refresh and try again.');
+        for (const item of order.items) {
+          if (!item.cancelled && item.status !== 'cancelled') {
+            const stock = await productVariant.updateOne({ _id: item.variantId }, { $inc: { stock: item.quantity } }, { session });
+            if (stock.matchedCount !== 1) throw new Error('A product variant could not be found.');
+          }
         }
-      }
-      order.paymentStatus = "cancelled";
+      });
+    } else {
+      const result = await Orders.updateOne(filter, { $set: { ...set, 'items.$[item].status': status }, $inc: { __v: 1 } },
+        { arrayFilters: [{ 'item.cancelled': { $ne: true }, 'item.status': { $ne: 'cancelled' } }], runValidators: true });
+      if (result.modifiedCount !== 1) return res.status(409).json({ error: 'Order changed. Refresh and try again.' });
     }
-    if (status === "delivered") {
-      order.paymentStatus = "completed";
-      for (const item of order.items) {
-        item.status = "delivered";
-      }
-    }
-    order.orderStatus = status;
-    await order.save();
-    res.json({ message: "Order status updated successfully", order });
+    return res.json({ message: 'Order status updated successfully' });
   } catch (error) {
-    console.error("Update order status error:", error);
-    res.status(500).json({ error: "Failed to update order status" });
+    console.error('Update order status error:', error);
+    return res.status(500).json({ error: 'Failed to update order status.' });
+  } finally {
+    if (session) await session.endSession();
   }
 };
 
 const productCancel = async (req, res) => {
+  let session;
   try {
-    const { orderId, itemId } = req.params;
-    const order = await Orders.findById(orderId);
-    if (!order) {
-      return res.status(404).json({ error: "Order not found" });
-    }
-    const orderItem = order.items.id(itemId);
-    if (!orderItem) {
-      return res.status(404).json({ error: "Order item not found" });
-    }
-    if (["delivered", "cancelled"].includes(order.orderStatus)) {
-      return res.status(400).json({
-        error: "Cannot modify order in current status",
-      });
-    }
-    await productVariant.findByIdAndUpdate(orderItem.variantId, {
-      $inc: { stock: orderItem.quantity },
+    session = await Orders.db.startSession();
+    await session.withTransaction(async () => {
+      const order = await Orders.findById(req.params.orderId).session(session);
+      if (!order) throw Object.assign(new Error('Order not found'), { statusCode: 404 });
+      const item = order.items.id(req.params.itemId);
+      if (!item) throw Object.assign(new Error('Order item not found'), { statusCode: 404 });
+      if (order.paymentMethod !== 'cod' || !['pending', 'processing'].includes(order.orderStatus) || item.cancelled || !['pending', 'processing'].includes(item.status)) {
+        throw Object.assign(new Error('This item cannot be cancelled here.'), { statusCode: 400 });
+      }
+      if (order.appliedCoupon) {
+        throw Object.assign(new Error('Items in a coupon order cannot be cancelled individually.'), { statusCode: 400 });
+      }
+      const stock = await productVariant.updateOne({ _id: item.variantId }, { $inc: { stock: item.quantity } }, { session });
+      if (stock.matchedCount !== 1) throw new Error('Product variant not found');
+      item.cancelled = true;
+      item.status = 'cancelled';
+      const remaining = order.items.filter(entry => !entry.cancelled && entry.status !== 'cancelled');
+      order.subtotal = remaining.reduce((total, entry) => total + entry.price * entry.quantity, 0);
+      order.couponDiscount = Math.min(order.couponDiscount || 0, order.subtotal);
+      if (!remaining.length) {
+        order.orderStatus = 'cancelled';
+        order.paymentStatus = 'cancelled';
+        order.shippingCharge = 0;
+      }
+      order.finalTotal = order.subtotal - order.couponDiscount + order.shippingCharge;
+      await order.save({ session });
     });
-    orderItem.cancelled = true;
-
-    order.subtotal = order.items.reduce((sum, item) => sum + item.price, 0);
-    order.finalTotal = order.subtotal + order.shippingCharge;
-
-    if (order.items.length === 0) {
-      order.orderStatus = "cancelled";
-      order.paymentStatus = "cancelled";
-    }
-
-    await order.save();
-
-    res.json({
-      success: true,
-      message: "Order item cancelled successfully",
-      order,
-    });
+    return res.json({ success: true, message: 'Order item cancelled successfully' });
   } catch (error) {
-    console.error("Cancel item error:", error);
-    res.status(500).json({
-      success: false,
-      error: "Failed to cancel order ite m",
-      message: error.message,
-    });
+    console.error('Cancel item error:', error);
+    return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Failed to cancel order item' });
+  } finally {
+    if (session) await session.endSession();
   }
 };
 
@@ -529,39 +522,31 @@ const productStatus = async (req, res) => {
   try {
     const { orderId, itemId } = req.params;
     const { status } = req.body;
-    const validStatuses = ["pending", "processing", "shipped", "delivered"];
-    if (!validStatuses.includes(status)) {
-      return res.status(400).json({ error: "Invalid status" });
-    }
     const order = await Orders.findById(orderId);
-    if (!order) {
-      return res.status(404).json({ error: "Order not found" });
-    }
+    if (!order) return res.status(404).json({ error: 'Order not found' });
     const item = order.items.id(itemId);
-    if (!item) {
-      return res.status(404).json({ error: "Order item not found" });
+    if (!item) return res.status(404).json({ error: 'Order item not found' });
+    if (!allowedItemStatuses(order, item).includes(status)) {
+      return res.status(400).json({ error: 'This item status change is not allowed.' });
     }
-    if (order.orderStatus === "cancelled" || item.cancelled) {
-      return res
-        .status(400)
-        .json({ error: "Cannot update status for cancelled items" });
+    const active = order.items.filter(entry => !entry.cancelled && entry.status !== 'cancelled');
+    const allSame = active.every(entry => String(entry._id) === String(item._id) ? true : entry.status === status);
+    const set = { 'items.$[item].status': status };
+    if (allSame && allowedOrderStatuses(order).includes(status)) {
+      set.orderStatus = status;
+      if (status === 'delivered' && order.paymentMethod === 'cod') set.paymentStatus = 'completed';
     }
-    item.status = status;
-
-    // If all non-cancelled items have the same status, update the overall order status
-
-    const nonCancelledItems = order.items.filter((item) => !item.cancelled);
-    const allSameStatus = nonCancelledItems.every(
-      (item) => item.status === status
+    const result = await Orders.updateOne(
+      { _id: orderId, __v: order.__v, orderStatus: order.orderStatus, paymentStatus: order.paymentStatus,
+        items: { $elemMatch: { _id: item._id, status: item.status, cancelled: { $ne: true } } } },
+      { $set: set, $inc: { __v: 1 } },
+      { arrayFilters: [{ 'item._id': item._id, 'item.status': item.status, 'item.cancelled': { $ne: true } }], runValidators: true }
     );
-    if (allSameStatus) {
-      order.orderStatus = status;
-    }
-    await order.save();
-    res.json({ message: "Item status updated successfully", order });
+    if (result.modifiedCount !== 1) return res.status(409).json({ error: 'Order changed. Refresh and try again.' });
+    return res.json({ message: 'Item status updated successfully' });
   } catch (error) {
-    console.error("Update item status error:", error);
-    res.status(500).json({ error: "Failed to update item status" });
+    console.error('Update item status error:', error);
+    return res.status(500).json({ error: 'Failed to update item status' });
   }
 };
 

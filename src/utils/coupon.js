@@ -1,8 +1,9 @@
 const Coupon = require('../models/coupon')
 
 const validateCoupon = async (couponCode, userId, subtotal) => {
+    if (typeof couponCode !== 'string' || !couponCode.trim()) throw new Error('Coupon code is required');
     const coupon = await Coupon.findOne({
-      name: couponCode.toUpperCase(),
+      name: couponCode.trim().toUpperCase(),
       isActive: true
     });
   

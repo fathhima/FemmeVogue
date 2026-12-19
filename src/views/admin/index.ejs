@@ -34,6 +34,8 @@
 
             <div class="container-fluid px-4">
                 <h2 class="mt-4 mb-4">Sales Report</h2>
+                <p class="text-muted">Includes confirmed online payments and delivered cash-on-delivery orders, grouped by order date in India. Net revenue includes shipping. Top charts show item sales before coupons and shipping. Earlier orders may not have recorded product discounts.</p>
+                <p id="reportStatus" role="status" class="text-muted" aria-live="polite"></p>
                 
                 <!-- Filters Section -->
                 <div class="card mb-4">
@@ -170,6 +172,7 @@
                                         <th>Gross Sales</th>
                                         <th>Discounts</th>
                                         <th>Coupon Deductions</th>
+                                        <th>Shipping</th>
                                         <th>Net Sales</th>
                                     </tr>
                                 </thead>
@@ -193,10 +196,13 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.3.4/axios.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="/js/admin-report-export.js"></script>
 
     <script>
 
 let salesTrendChart, topProductsChart, topCategoriesChart, topBrandsChart;
+let currentReport = null;
+let reportRequest = 0;
 
 // Initialize all charts
 function initializeCharts() {
@@ -304,6 +310,9 @@ $(document).ready(function() {
         // Initialize charts
         initializeCharts();
 
+        $('#dateRange').on('apply.daterangepicker', generateReport);
+        $('#reportType').on('change', generateReport);
+
         // Generate initial report
         generateReport();
     });
@@ -311,25 +320,28 @@ $(document).ready(function() {
         async function generateReport() {
         const reportType = $('#reportType').val();
         const dateRange = $('#dateRange').data('daterangepicker');
+        const startDate = dateRange.startDate.format('YYYY-MM-DD');
+        const endDate = dateRange.endDate.format('YYYY-MM-DD');
+        const requestId = ++reportRequest;
+        currentReport = null;
+        $('#reportStatus').text('Loading report...');
         
         try {
-            const [reportResponse, topPerformersResponse] = await Promise.all([
-                axios.post('/admin/generate-report', {
+            const reportResponse = await axios.post('/admin/generate-report', {
                     reportType: reportType,
-                    startDate: dateRange.startDate.format('YYYY-MM-DD'),
-                    endDate: dateRange.endDate.format('YYYY-MM-DD')
-                }),
-                axios.post('/admin/top-performers', {
-                    startDate: dateRange.startDate.format('YYYY-MM-DD'),
-                    endDate: dateRange.endDate.format('YYYY-MM-DD')
-                })
-            ]);
+                    startDate,
+                    endDate
+                });
 
+            if (requestId !== reportRequest) return;
+            currentReport = { data: reportResponse.data, reportType, startDate, endDate };
             updateDashboard(reportResponse.data);
-            updateCharts(reportResponse.data, topPerformersResponse.data);
+            updateCharts(reportResponse.data, reportResponse.data);
+            $('#reportStatus').text(reportResponse.data.summary.totalOrders ? '' : 'No qualifying orders in this date range.');
         } catch (error) {
+            if (requestId !== reportRequest) return;
             console.error('Error generating report:', error);
-            alert('Error generating report. Please try again.');
+            $('#reportStatus').text(error.response?.data?.message || 'Unable to load report. Please try again.');
         }
     }
 
@@ -379,61 +391,27 @@ $(document).ready(function() {
                         <td>₹${row.grossSales.toFixed(2)}</td>
                         <td>₹${row.discounts.toFixed(2)}</td>
                         <td>₹${row.couponDeductions.toFixed(2)}</td>
+                        <td>₹${row.shipping.toFixed(2)}</td>
                         <td>₹${row.netSales.toFixed(2)}</td>
                     </tr>
                 `);
             });
         }
 
-        // Function to download PDF
         function downloadPDF() {
-            const { jsPDF } = window.jspdf;
-            const doc = new jsPDF();
-            
-            // Add report title
-            doc.setFontSize(18);
-            doc.text('Sales Report', 14, 20);
-
-            // Add date range
-            const dateRange = $('#dateRange').val();
-            doc.setFontSize(12);
-            doc.text(`Date Range: ${dateRange}`, 14, 30);
-
-            // Add summary data
-            doc.text('Summary:', 14, 40);
-            doc.text(`Total Sales: ₹${$('#totalSales').text()}`, 14, 50);
-            doc.text(`Total Orders: ${$('#totalOrders').text()}`, 14, 60);
-            doc.text(`Total Discount: ₹${$('#totalDiscount').text()}`, 14, 70);
-            doc.text(`Net Revenue: ₹${$('#netRevenue').text()}`, 14, 80);
-
-            // Save the PDF
-            doc.save('sales-report.pdf');
+            if (!currentReport) { alert('Generate a report before downloading.'); return; }
+            if (!window.jspdf?.jsPDF || !window.AdminReportExport) { alert('The PDF export could not be loaded. Check your connection and refresh the page.'); return; }
+            try { window.AdminReportExport.downloadPDF(currentReport, window.jspdf.jsPDF); }
+            catch (error) { console.error('PDF export failed:', error); alert('Could not generate the PDF report.'); }
         }
 
-        // Function to download Excel
         function downloadExcel() {
-            const data = [];
-            
-            // Add headers
-            data.push(['Date', 'Orders', 'Gross Sales', 'Discounts', 'Coupon Deductions', 'Net Sales']);
-
-            // Add table data
-            $('#salesTableBody tr').each(function() {
-                const rowData = [];
-                $(this).find('td').each(function() {
-                    rowData.push($(this).text().replace('₹', ''));
-                });
-                data.push(rowData);
-            });
-
-            // Create workbook
-            const ws = XLSX.utils.aoa_to_sheet(data);
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, 'Sales Report');
-
-            // Save the file
-            XLSX.writeFile(wb, 'sales-report.xlsx');
+            if (!currentReport) { alert('Generate a report before downloading.'); return; }
+            if (!window.XLSX || !window.AdminReportExport) { alert('The Excel export could not be loaded. Check your connection and refresh the page.'); return; }
+            try { window.AdminReportExport.downloadExcel(currentReport, window.XLSX); }
+            catch (error) { console.error('Excel export failed:', error); alert('Could not generate the Excel report.'); }
         }
+
     </script>
 </body>
 </html>

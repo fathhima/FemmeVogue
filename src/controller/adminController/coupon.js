@@ -54,7 +54,7 @@ const couponCreate = async (req, res) => {
             maxDiscount,
             validFrom,
             validUntil,
-            usageLimit,
+            userLimit,
             userSpecific
         } = req.body;
 
@@ -100,7 +100,7 @@ const couponCreate = async (req, res) => {
             maxDiscount,
             validFrom: startDate,
             validUntil: endDate,
-            usageLimit,
+            userLimit,
             userSpecific,
             isActive: true,
             usedCount: 0

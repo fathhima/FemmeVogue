@@ -187,7 +187,8 @@ const offerEdit = async(req,res) => {
                 maxDiscountAmount: maxDiscountAmount || null,
         },
     {
-        new: true
+        new: true,
+        runValidators: true
     })
     if (!updatedOffer) {
         return res.status(404).json({

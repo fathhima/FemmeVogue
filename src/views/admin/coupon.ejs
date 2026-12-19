@@ -40,7 +40,7 @@
                                 <option value="active">Active</option>
                                 <option value="inactive">Inactive</option>
                                 <option value="public">Public</option>
-                                <option value="userSpecific">User Specific</option>
+                                <option value="userSpecific">Private</option>
                             </select>
                         </div>
                     </div>
@@ -56,7 +56,7 @@
                                     <th>Min Purchase</th>
                                     <th>Usage</th>
                                     <th>Status</th>
-                                    <th>User Specific</th>
+                                    <th>Private</th>
                                     <th>Actions</th>
                                 </tr>
                             </thead>
@@ -133,7 +133,7 @@
                                             <div class="form-check mt-4">
                                                 <input class="form-check-input" type="checkbox" name="userSpecific" id="userSpecific">
                                                 <label class="form-check-label" for="userSpecific">
-                                                    User Specific
+                                                    Private code
                                                 </label>
                                             </div>
                                         </div>
@@ -177,20 +177,18 @@
             const couponsList = document.getElementById('couponsList');
             
             couponsList.innerHTML = coupons
-                .filter(coupon => filter === 'all' || 
-                    (filter === 'userSpecific' ? coupon.userSpecific : !coupon.userSpecific))
                 .map(coupon => `
                     <tr>
                         <td>${coupon.name}</td>
                         <td>${coupon.discountType === 'percentage' ? 
                             coupon.discountAmount + '%' : 
-                            '$' + coupon.discountAmount}</td>
+                            '₹' + coupon.discountAmount}</td>
                         <td>
                             ${new Date(coupon.validFrom).toLocaleDateString()} -
                             ${new Date(coupon.validUntil).toLocaleDateString()}
                         </td>
-                        <td>$${coupon.minimumPurchase}</td>
-                        <td>${coupon.usedCount}/${coupon.userLimit || '∞'}</td>
+                        <td>₹${coupon.minimumPurchase}</td>
+                        <td>${(coupon.usedBy || []).reduce((total, usage) => total + (usage.useCount || 0), 0)} uses (limit ${coupon.userLimit} per user)</td>
                         <td>
                             <div class="form-check form-switch">
                                 <input class="form-check-input" type="checkbox" 
@@ -235,7 +233,7 @@
     
         // Convert form data to match schema
         data.userSpecific = formData.has('userSpecific');
-        data.isActive = true;
+        if (!couponId) data.isActive = true;
         data.discountAmount = Number(data.discountAmount);
         data.minimumPurchase = Number(data.minimumPurchase);
         data.maxDiscount = data.maxDiscount ? Number(data.maxDiscount) : undefined;

@@ -13,10 +13,10 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
 
     <!-- Cropper CSS -->
-    <link rel="stylesheet" href="https://unpkg.com/cropperjs/dist/cropper.css">
+    <link rel="stylesheet" href="/vendor/cropperjs/cropper.min.css">
 
     <!-- Cropper JS -->
-    <script src="https://unpkg.com/cropperjs/dist/cropper.js"></script>
+    <script src="/vendor/cropperjs/cropper.min.js"></script>
 
     <link rel="stylesheet" href="/css/admin/index.css"> <!-- Custom CSS -->
 
@@ -323,6 +323,14 @@
             const addVariantButton = document.getElementById('addVariant');
 
             const editProductModal = document.getElementById('editProductModal');
+            document.getElementById('addProductModal').addEventListener('hidden.bs.modal', function () {
+                [cropper1, cropper2, cropper3].forEach(cropper => cropper?.destroy());
+                cropper1 = cropper2 = cropper3 = null;
+                for (let i = 1; i <= 3; i++) {
+                    document.getElementById(`productImage${i}`).value = '';
+                    document.getElementById(`imagePreview${i}`).style.display = 'none';
+                }
+            });
             editProductModal.addEventListener('hidden.bs.modal', function () {
                 // Destroy croppers when modal is closed
                 [cropper4, cropper5, cropper6].forEach(cropper => {
@@ -358,15 +366,15 @@
 
             // Attach event listeners for each image input
             document.getElementById('productImage1').addEventListener('change', function () {
-                handleImageUpload(this, 'imagePreview1', cropper1);
+                handleImageUpload(this, 'imagePreview1', 1);
             });
 
             document.getElementById('productImage2').addEventListener('change', function () {
-                handleImageUpload(this, 'imagePreview2', cropper2);
+                handleImageUpload(this, 'imagePreview2', 2);
             });
 
             document.getElementById('productImage3').addEventListener('change', function () {
-                handleImageUpload(this, 'imagePreview3', cropper3);
+                handleImageUpload(this, 'imagePreview3', 3);
             });
 
             // $('#editProductModal').on('shown.bs.modal', function () {
@@ -582,7 +590,14 @@
             }
         }
 
-        function handleImageUpload(input, previewId, cropperInstance) {
+        function handleImageUpload(input, previewId, index) {
+            const croppers = [cropper1, cropper2, cropper3];
+            if (croppers[index - 1]) croppers[index - 1].destroy();
+            if (index === 1) cropper1 = null;
+            else if (index === 2) cropper2 = null;
+            else cropper3 = null;
+            const img = document.getElementById(previewId);
+            img.style.display = 'none';
             const file = input.files[0];
             if (file) {
                 const validImageTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/avif','image/webp'];
@@ -598,13 +613,9 @@
 
                 const reader = new FileReader();
                 reader.onload = (e) => {
-                    const img = document.getElementById(previewId);
+                    if (input.files[0] !== file) return;
                     img.src = e.target.result;
                     img.style.display = 'block';
-
-                    if (cropperInstance) {
-                        cropperInstance.destroy();
-                    }
 
                     const newCropper = new Cropper(img, {
                         aspectRatio: 1,
@@ -651,9 +662,18 @@
             }
 
             // Get the cropped images as Blob
-            cropper1.getCroppedCanvas().toBlob(function (blob1) {
-                cropper2.getCroppedCanvas().toBlob(function (blob2) {
-                    cropper3.getCroppedCanvas().toBlob(function (blob3) {
+            const canvases = [cropper1, cropper2, cropper3].map(cropper => cropper.getCroppedCanvas());
+            if (canvases.some(canvas => !canvas)) {
+                alert('Please wait for all images to load before submitting.');
+                return;
+            }
+            canvases[0].toBlob(function (blob1) {
+                canvases[1].toBlob(function (blob2) {
+                    canvases[2].toBlob(function (blob3) {
+                        if (!blob1 || !blob2 || !blob3) {
+                            alert('Unable to process the images. Please choose them again.');
+                            return;
+                        }
                         // Create FormData
                         const formData = new FormData();
                         formData.append('brandName', document.getElementById('brandName').value);
@@ -875,12 +895,12 @@
         function toggleProductStatus(id, isDeleted) {
             Swal.fire({
                 title: 'Are you sure?',
-                text: `Do you want to ${isDeleted ? 'list' : 'unlist'} this product?`,
+                text: `Do you want to ${isDeleted ? 'unlist' : 'list'} this product?`,
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonColor: '#3085d6',
                 cancelButtonColor: '#d33',
-                confirmButtonText: 'Yes, proceed!'
+                confirmButtonText: isDeleted ? 'Yes, unlist' : 'Yes, list'
             }).then((result) => {
                 if (result.isConfirmed) {
                     axios.patch(`/admin/products/toggle/${id}`, { isDeleted: isDeleted })
@@ -888,7 +908,7 @@
                             if (response.data.success) {
                                 Swal.fire({
                                     title: 'Success',
-                                    text: `Product ${isDeleted ? 'listed' : 'unlisted'} successfully`,
+                                    text: response.data.message,
                                     icon: 'success',
                                     timer: 1500
                                 }).then(() => {
