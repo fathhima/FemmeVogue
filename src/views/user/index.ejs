@@ -174,7 +174,7 @@
 						</p>
 						<div class="price-wishlist">
 						  <div class="price-container">
-							<% if (product.hasOffer) { %>
+							<% if (product.finalPrice == null) { %><p class="card-price">Price unavailable</p><% } else if (product.hasOffer) { %>
 							  <p class="card-price">
 								Rs. <%= Math.floor(product.finalPrice) %>
 								<span class="original-price">Rs. <%= Math.floor(product.originalPrice) %></span>
@@ -184,6 +184,7 @@
 							<% } else { %>
 							  <p class="card-price">Rs. <%= Math.floor(product.originalPrice) %></p>
 							<% } %>
+							<% if (product.outOfStock) { %><p class="text-danger">Out of stock</p><% } %>
 						  </div>
 						</div>
 					  </div>
@@ -213,7 +214,7 @@
 						</p>
 						<div class="price-wishlist">
 						  <div class="price-container">
-							<% if (product.hasOffer) { %>
+							<% if (product.finalPrice == null) { %><p class="card-price">Price unavailable</p><% } else if (product.hasOffer) { %>
 							  <p class="card-price">
 								Rs. <%= Math.floor(product.finalPrice) %>
 								<span class="original-price">Rs. <%= Math.floor(product.originalPrice) %></span>
@@ -223,6 +224,7 @@
 							<% } else { %>
 							  <p class="card-price">Rs. <%= Math.floor(product.originalPrice) %></p>
 							<% } %>
+							<% if (product.outOfStock) { %><p class="text-danger">Out of stock</p><% } %>
 						  </div>
 						</div>
 					  </div>

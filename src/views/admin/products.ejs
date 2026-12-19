@@ -64,8 +64,10 @@
                     <div class="container-fluid">
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <h1 class="mt-4">Product Management</h1>
-                            <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addProductModal">Add
-                                New Product</button>
+                            <div class="d-flex gap-2">
+                                <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#manageColorsModal">Manage Colors</button>
+                                <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addProductModal">Add New Product</button>
+                            </div>
                         </div>
 
                         <div class="table-responsive">
@@ -107,7 +109,7 @@
                                             </td>
                                             <td>
                                                 <button class="btn btn-warning"
-                                                    onclick="showEditProductModal('<%= product._id %>', '<%= product.brandName %>', '<%= product.description %>', '<%= product.category._id %>', '<%= JSON.stringify(product.variants) %>', ['<%= product.image[0] %>','<%= product.image[1] %>','<%= product.image[2] %>'])">
+                                                    data-product="<%= JSON.stringify(product) %>" onclick="openProductEditor(this)">
                                                     Edit
                                                 </button>
 
@@ -191,10 +193,9 @@
                                     <div class="col">
                                         <select class="form-select variant-color" required>
                                             <option value="">Select Color</option>
-                                            <option value="Red">Red</option>
-                                            <option value="Blue">Blue</option>
-                                            <option value="Green">Green</option>
-                                            <option value="Green">White</option>
+                                            <% colors.filter(color => !color.isArchived).forEach(color => { %>
+                                                <option value="<%= color.name %>"><%= color.name %></option>
+                                            <% }) %>
                                         </select>
                                     </div>
                                     <div class="col">
@@ -213,9 +214,14 @@
                             </div>
                         </div>
                         <button type="button" class="btn btn-secondary btn-sm mt-2" id="addVariant">Add Variant</button>
+                        <div class="input-group mt-3">
+                            <input type="text" id="addNewColor" class="form-control" maxlength="40" placeholder="New color name" aria-label="New color name">
+                            <button type="button" class="btn btn-outline-secondary" onclick="createColor('add')">Add Color</button>
+                        </div>
+                        <div id="addColorGalleries" class="mt-3"></div>
                     </div>
                     <div class="mb-3">
-                        <label for="productImage1" class="form-label">Product Image 1</label>
+                        <h6>General product gallery (optional)</h6><p class="small text-muted">Add cropped photos for product cards, or use the first color photos automatically.</p><label for="productImage1" class="form-label">Product Image 1</label>
                         <input type="file" class="form-control" name="productImage1" id="productImage1" accept="image/*"
                             required>
                         <img id="imagePreview1" style="display: none; max-width: 100%">
@@ -274,6 +280,11 @@
                         <!-- Variants will be dynamically added here -->
                     </div>
                     <button type="button" class="btn btn-secondary" onclick="addEditVariant()">Add Variant</button>
+                    <div class="input-group mt-3">
+                        <input type="text" id="editNewColor" class="form-control" maxlength="40" placeholder="New color name" aria-label="New color name">
+                        <button type="button" class="btn btn-outline-secondary" onclick="createColor('edit')">Add Color</button>
+                    </div>
+                    <div id="editColorGalleries" class="mt-3"></div>
                     <!-- In the Edit Product Modal -->
                     <div class="mb-3">
                         <label for="existingImages" class="form-label">Product Images</label>
@@ -310,11 +321,134 @@
         </div>
     </div>
 
+    <div class="modal fade" id="manageColorsModal" tabindex="-1" aria-labelledby="manageColorsTitle" aria-hidden="true">
+        <div class="modal-dialog"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title" id="manageColorsTitle">Manage Colors</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+            <div class="modal-body">
+                <p class="text-muted">Archived colors cannot be used for new variants. Existing products and orders keep their colors.</p>
+                <div class="input-group mb-3"><input type="text" id="manageNewColor" class="form-control" maxlength="40" placeholder="New color name" aria-label="New color name"><button type="button" class="btn btn-outline-secondary" onclick="createColor('manage')">Add Color</button></div>
+                <div id="colorCatalogList" class="list-group"></div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button></div>
+        </div></div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
     <script>
+
+        let colorCatalog = <%- JSON.stringify(colors).replace(/</g, '\\u003c') %>;
+        function populateColorSelect(select, selected = '', keepExisting = false) {
+            select.replaceChildren(new Option('Select Color', ''));
+            colorCatalog.filter(color => !color.isArchived).forEach(color => select.add(new Option(color.name, color.name)));
+            if (keepExisting && selected && ![...select.options].some(option => option.value === selected)) {
+                select.add(new Option(selected + ' (existing)', selected));
+            }
+            select.value = selected;
+        }
+        function refreshColorControls() {
+            document.querySelectorAll('.variant-color, .edit-variant-color').forEach(select => {
+                populateColorSelect(select, select.value, select.disabled);
+            });
+            syncColorPhotoInputs('add');
+            syncColorPhotoInputs('edit');
+            const list = document.getElementById('colorCatalogList');
+            list.replaceChildren();
+            colorCatalog.forEach(color => {
+                const row = document.createElement('div'); row.className = 'list-group-item d-flex justify-content-between align-items-center';
+                const label = document.createElement('span'); label.textContent = color.name + (color.isArchived ? ' (archived)' : '');
+                const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-sm btn-outline-secondary';
+                button.textContent = color.isArchived ? 'Restore' : 'Archive';
+                button.addEventListener('click', () => setColorArchived(color, !color.isArchived, button));
+                row.append(label, button); list.appendChild(row);
+            });
+        }
+        async function createColor(mode) {
+            const input = document.getElementById(mode + 'NewColor');
+            const button = input.nextElementSibling;
+            if (button.disabled) return;
+            button.disabled = true;
+            try {
+                const response = await axios.post('/admin/colors', { name: input.value });
+                colorCatalog.push(response.data.color);
+                colorCatalog.sort((a, b) => a.name.localeCompare(b.name));
+                input.value = '';
+                refreshColorControls();
+                if (mode !== 'manage') {
+                    const rows = document.querySelectorAll(mode === 'add' ? '.variant-color' : '.edit-variant-color:not(:disabled)');
+                    const empty = [...rows].find(select => !select.value);
+                    if (empty) { empty.value = response.data.color.name; syncColorPhotoInputs(mode); }
+                }
+            } catch (error) {
+                Swal.fire({ icon: 'error', title: 'Could not add color', text: error.response?.data?.message || 'Please try again.' });
+            } finally { button.disabled = false; }
+        }
+        async function setColorArchived(color, isArchived, button) {
+            button.disabled = true;
+            try {
+                const response = await axios.patch(`/admin/colors/${encodeURIComponent(color._id)}/status`, { isArchived });
+                Object.assign(color, response.data.color);
+                refreshColorControls();
+            } catch (error) {
+                Swal.fire({ icon: 'error', title: 'Could not update color', text: error.response?.data?.message || 'Please try again.' });
+                button.disabled = false;
+            }
+        }
+        document.addEventListener('DOMContentLoaded', refreshColorControls);
+
+        let currentColorGalleries = [];
+        function openProductEditor(button) {
+            const product = JSON.parse(button.dataset.product);
+            currentColorGalleries = product.colorImages || [];
+            document.getElementById('editColorGalleries').innerHTML = '';
+            showEditProductModal(product._id, product.brandName, product.description || '', product.category._id, JSON.stringify(product.variants), product.image || []);
+            syncColorPhotoInputs('edit');
+        }
+        function syncColorPhotoInputs(mode) {
+            const isEdit = mode === 'edit';
+            const container = document.getElementById(isEdit ? 'editColorGalleries' : 'addColorGalleries');
+            const colors = [...new Set([...document.querySelectorAll(isEdit ? '.edit-variant-color' : '.variant-color')].map(el => el.value).filter(Boolean))];
+            [...container.querySelectorAll('[data-color]')].forEach(node => { if (!colors.includes(node.dataset.color)) node.remove(); });
+            if (!container.querySelector('h6')) {
+                const heading = document.createElement('h6'); heading.textContent = 'Photos for each color'; container.appendChild(heading);
+            }
+            colors.forEach(color => {
+                if ([...container.querySelectorAll('[data-color]')].some(node => node.dataset.color === color)) return;
+                const group = document.createElement('div'); group.dataset.color = color; group.className = 'mb-3';
+                const label = document.createElement('label'); label.className = 'form-label'; label.textContent = color + ' photos';
+                const input = document.createElement('input'); input.type = 'file'; input.className = 'form-control'; input.accept = 'image/jpeg,image/png'; input.multiple = true;
+                const note = document.createElement('small'); note.className = 'text-muted';
+                const existing = isEdit && currentColorGalleries.find(g => g.color.toLowerCase() === color.toLowerCase());
+                note.textContent = existing?.images?.length ? `${existing.images.length} saved. Choose files to replace this color gallery.` : (isEdit ? 'Add photos for this color. Existing colors may use the general gallery until photos are added.' : 'Choose one or more photos for this color.');
+                group.append(label);
+                if (existing?.images?.length) {
+                    const previews = document.createElement('div'); previews.className = 'd-flex flex-wrap gap-2 mb-2';
+                    existing.images.forEach(path => {
+                        const image = document.createElement('img'); image.src = '/' + path.replace(/\\/g, '/'); image.alt = color + ' photo';
+                        image.style.cssText = 'width:72px;height:72px;object-fit:cover'; previews.appendChild(image);
+                    });
+                    group.appendChild(previews);
+                }
+                group.append(input, note); container.appendChild(group);
+            });
+        }
+        function appendColorPhotos(formData, mode) {
+            const container = document.getElementById(mode === 'edit' ? 'editColorGalleries' : 'addColorGalleries');
+            const manifest = [];
+            for (const group of container.querySelectorAll('[data-color]')) {
+                const files = [...group.querySelector('input').files];
+                if (mode === 'add' && !files.length) { alert('Choose photos for ' + group.dataset.color); return false; }
+                for (const file of files) { formData.append('colorImages', file); manifest.push(group.dataset.color); }
+            }
+            if (manifest.length > 30) { alert('Choose at most 30 color photos.'); return false; }
+            formData.append('colorImageColors', JSON.stringify(manifest)); return true;
+        }
+        document.addEventListener('change', event => {
+            if (event.target.matches('.variant-color')) syncColorPhotoInputs('add');
+            if (event.target.matches('.edit-variant-color')) syncColorPhotoInputs('edit');
+        });
 
         let cropper1, cropper2, cropper3;
 
@@ -326,18 +460,21 @@
             document.getElementById('addProductModal').addEventListener('hidden.bs.modal', function () {
                 [cropper1, cropper2, cropper3].forEach(cropper => cropper?.destroy());
                 cropper1 = cropper2 = cropper3 = null;
+                document.querySelectorAll('#addProductModal input:not([type=file]), #addProductModal textarea, #addProductModal select').forEach(field => { field.value = ''; });
+                [...variantsContainer.querySelectorAll('.variant-row')].slice(1).forEach(row => row.remove());
+                document.getElementById('addColorGalleries').innerHTML = '';
                 for (let i = 1; i <= 3; i++) {
                     document.getElementById(`productImage${i}`).value = '';
                     document.getElementById(`imagePreview${i}`).style.display = 'none';
                 }
             });
             editProductModal.addEventListener('hidden.bs.modal', function () {
-                // Destroy croppers when modal is closed
-                [cropper4, cropper5, cropper6].forEach(cropper => {
-                    if (cropper) {
-                        cropper.destroy();
-                    }
-                });
+                for (let i = 1; i <= 3; i++) {
+                    const key = `cropper${i + 3}`;
+                    if (window[key]) window[key].destroy();
+                    window[key] = null;
+                    document.getElementById(`editImage${i}`).value = '';
+                }
             });
 
             addVariantButton.addEventListener('click', function () {
@@ -348,12 +485,14 @@
                 });
                 newVariant.querySelectorAll('.validation-error').forEach(error => error.remove());
                 variantsContainer.appendChild(newVariant);
+                syncColorPhotoInputs('add');
             });
 
             variantsContainer.addEventListener('click', function (e) {
                 if (e.target.classList.contains('remove-variant')) {
                     if (variantsContainer.querySelectorAll('.variant-row').length > 1) {
                         e.target.closest('.variant-row').remove();
+                        syncColorPhotoInputs('add');
                     } else {
                         Swal.fire({
                             title: 'Error',
@@ -454,17 +593,6 @@
                 if (parseInt(stock.value) < 0) {
                     stock.classList.add('is-invalid');
                     stock.parentNode.appendChild(createErrorElement('Stock cannot be negative'));
-                    isValid = false;
-                }
-            });
-
-            // Validate images
-            const imageFields = ['productImage1', 'productImage2', 'productImage3'];
-            imageFields.forEach(fieldId => {
-                const field = document.getElementById(fieldId);
-                if (!field.files[0]) {
-                    field.classList.add('is-invalid');
-                    field.parentNode.appendChild(createErrorElement('Image is required'));
                     isValid = false;
                 }
             });
@@ -632,93 +760,49 @@
             }
         }
 
-        function addProduct() {
-            if (!validateAddProduct()) {
-                return;
-            }
-            if (!cropper1 || !cropper2 || !cropper3) {
-                alert('Please crop all images before submitting.');
-                return;
-            }
-
-            const variants = [];
-            document.querySelectorAll('.variant-row').forEach(row => {
-                const size = row.querySelector('.variant-size').value;
-                const color = row.querySelector('.variant-color').value;
-                const price = row.querySelector('.variant-price').value;
-                const stock = row.querySelector('.variant-stock').value;
-
-                if (!size || !color || !price || !stock) {
-                    alert('Please fill in all variant details.');
-                    return;
+        async function addProduct() {
+            if (!validateAddProduct()) return;
+            const submit = document.querySelector('#addProductModal .modal-footer .btn-primary');
+            if (submit.disabled) return;
+            submit.disabled = true;
+            try {
+                const variants = [...document.querySelectorAll('.variant-row')].map(row => ({
+                    size: row.querySelector('.variant-size').value,
+                    color: row.querySelector('.variant-color').value,
+                    price: row.querySelector('.variant-price').value,
+                    stock: row.querySelector('.variant-stock').value
+                }));
+                const formData = new FormData();
+                formData.append('brandName', document.getElementById('brandName').value);
+                formData.append('description', document.getElementById('productDescription').value);
+                formData.append('category', document.getElementById('productCategory').value);
+                formData.append('variants', JSON.stringify(variants));
+                if (!appendColorPhotos(formData, 'add')) return;
+                for (const [i, cropper] of [cropper1, cropper2, cropper3].entries()) {
+                    if (!cropper) {
+                        if (document.getElementById(`productImage${i + 1}`).files.length) throw new Error('Wait for the selected image to load.');
+                        continue;
+                    }
+                    const canvas = cropper.getCroppedCanvas();
+                    if (!canvas) throw new Error('Wait for the selected image to load.');
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+                    if (!blob) throw new Error('Unable to process the selected image.');
+                    formData.append(`image${i + 1}`, blob, `image${i + 1}.jpg`);
                 }
-
-                variants.push({ size, color, price, stock });
-            });
-
-            if (variants.length === 0) {
-                alert('Please add at least one variant.');
-                return;
-            }
-
-            // Get the cropped images as Blob
-            const canvases = [cropper1, cropper2, cropper3].map(cropper => cropper.getCroppedCanvas());
-            if (canvases.some(canvas => !canvas)) {
-                alert('Please wait for all images to load before submitting.');
-                return;
-            }
-            canvases[0].toBlob(function (blob1) {
-                canvases[1].toBlob(function (blob2) {
-                    canvases[2].toBlob(function (blob3) {
-                        if (!blob1 || !blob2 || !blob3) {
-                            alert('Unable to process the images. Please choose them again.');
-                            return;
-                        }
-                        // Create FormData
-                        const formData = new FormData();
-                        formData.append('brandName', document.getElementById('brandName').value);
-                        formData.append('description', document.getElementById('productDescription').value);
-                        formData.append('category', document.getElementById('productCategory').value);
-                        formData.append('variants', JSON.stringify(variants));
-
-                        // Append cropped images
-                        formData.append('image1', blob1, 'image1.jpg');
-                        formData.append('image2', blob2, 'image2.jpg');
-                        formData.append('image3', blob3, 'image3.jpg');
-
-                        // Send the form data via axios
-                        axios.post('/admin/products/add', formData, {
-                            headers: {
-                                'Content-Type': 'multipart/form-data'
-                            }
-                        })
-                            .then(response => {
-                                if (response.data.success) {
-                                    location.reload();
-                                } else {
-                                    alert('Error adding product: ' + response.data.message);
-                                }
-                            })
-                            .catch(error => {
-                                alert('Error adding product: ' + error.message);
-                            });
-                    }, 'image/jpeg'); // Output format for image3
-                }, 'image/jpeg'); // Output format for image2
-            }, 'image/jpeg'); // Output format for image1
+                await axios.post('/admin/products/add', formData);
+                location.reload();
+            } catch (error) {
+                Swal.fire({ icon: 'error', title: 'Could not add product', text: error.response?.data?.message || error.message });
+            } finally { submit.disabled = false; }
         }
 
         let cropper4, cropper5, cropper6;
         let editVariantCount = 0;
 
-        $('#editProductModal').on('shown.bs.modal', function () {
-            initializeCroppers();
-        });
 
         let existingVariantIds = [];
 
         function showEditProductModal(id, name, description, category, variants, existingImages) {
-            console.log('showEditProductModal called');
-            console.log(id, name, description, category, variants, existingImages);
 
             try {
                 // Populate the modal with the product data
@@ -743,7 +827,7 @@
                 for (let i = 0; i < 3; i++) {
                     const imgElement = document.getElementById(`existingImage${i + 1}`);
                     if (existingImages[i]) {
-                        imgElement.src = `/${existingImages[i]}`.replace('uploads', 'uploads/');
+                        imgElement.src = `/${existingImages[i].replace(/\\/g, '/')}`;
                         imgElement.style.display = 'block';
                     } else {
                         imgElement.style.display = 'none';
@@ -754,11 +838,8 @@
                 const editProductModal = new bootstrap.Modal(document.getElementById('editProductModal'));
                 editProductModal.show();
 
-                // Initialize croppers and image handling after modal is shown
-                editProductModal._element.addEventListener('shown.bs.modal', function () {
-                    initializeCroppers();
-                    initializeEditImageHandling();
-                });
+                // Bind replacement inputs once. Existing photos are not re-cropped unless replaced.
+                if (!window.editImageHandlersBound) { initializeEditImageHandling(); window.editImageHandlersBound = true; }
 
             } catch (error) {
                 console.error('Error in showEditProductModal:', error);
@@ -786,9 +867,6 @@
             <div class="col">
                 <select class="form-select edit-variant-color" required>
                     <option value="">Select Color</option>
-                    <option value="Red">Red</option>
-                    <option value="Blue">Blue</option>
-                    <option value="Green">Green</option>
                 </select>
             </div>
             <div class="col">
@@ -802,8 +880,11 @@
             </div>
         </div>`;
 
+            populateColorSelect(newVariant.querySelector('.edit-variant-color'), variant?.color || '', Boolean(variant));
             // Set variant data if provided
             if (variant) {
+                newVariant.querySelector('.edit-variant-size').disabled = true;
+                newVariant.querySelector('.edit-variant-color').disabled = true;
                 newVariant.dataset.variantId = variant._id;
                 newVariant.querySelector('.edit-variant-size').value = variant.size;
                 newVariant.querySelector('.edit-variant-color').value = variant.color;
@@ -813,19 +894,21 @@
 
             // Append the new variant to the container
             variantsContainer.appendChild(newVariant);
+            syncColorPhotoInputs('edit');
 
             // Add event listener for the remove button
             const removeButton = newVariant.querySelector('.remove-edit-variant');
             removeButton.addEventListener('click', function () {
                 newVariant.remove();
+                syncColorPhotoInputs('edit');
             });
         }
 
         async function updateProduct() {
-            if (!validateEditProduct()) {
-                return;
-            }
-
+            if (!validateEditProduct()) return;
+            const submit = document.querySelector('#editProductModal .modal-footer .btn-primary');
+            if (submit.disabled) return;
+            submit.disabled = true;
             try {
                 const formData = new FormData();
                 const productId = document.getElementById('editProductId').value;
@@ -850,6 +933,7 @@
                     variants.push(variant);
                 });
                 formData.append('variants', JSON.stringify(variants));
+                if (!appendColorPhotos(formData, 'edit')) return;
 
                 // Process modified images
                 for (let i = 1; i <= 3; i++) {
@@ -886,10 +970,10 @@
                 console.error('Error updating product:', error);
                 Swal.fire({
                     title: 'Error',
-                    text: `Error updating product: ${error.message || 'Unknown error'}`,
+                    text: `Error updating product: ${error.response?.data?.message || error.message || 'Unknown error'}`,
                     icon: 'error'
                 });
-            }
+            } finally { submit.disabled = false; }
         }
 
         function toggleProductStatus(id, isDeleted) {

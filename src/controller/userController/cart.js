@@ -102,6 +102,10 @@ const addToCart = async (req, res) => {
       });
     }
 
+    if (String(variant.product) !== String(product._id) || variant.isDeleted || product.isDeleted || !product.category || product.category.isDeleted) {
+      return res.status(400).json({ success: false, message: "This product variant is no longer available." });
+    }
+
     // Calculate final price with offers
     const priceDetails = await calculateFinalPrice(product, variant);
 

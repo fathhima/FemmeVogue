@@ -81,13 +81,7 @@
 												<!-- Product Image -->
 												<td class="column-1">
 													<div class="how-itemcart1">
-														<% const colorOrder=['red', 'blue' , 'green','white']; const
-															selectedColor=item.variantId.color.toLowerCase(); const
-															colorIndex=colorOrder.indexOf(selectedColor); const
-															imageUrl=(colorIndex !==-1 &&
-															item.productId.image[colorIndex]) ?
-															item.productId.image[colorIndex] : item.productId.image[0];
-															%>
+														<% const selectedColor = item.variantId.color; const gallery = (item.productId.colorImages || []).find(g => g.color.toLowerCase() === selectedColor.toLowerCase()); const imageUrl = gallery?.images?.[0] || item.productId.image[0]; %>
 															<img src="/<%= imageUrl %>"
 																alt="<%= item.productId.brandName %> - <%= selectedColor %>" loading="lazy">
 													</div>

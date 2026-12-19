@@ -100,21 +100,6 @@
                     </div>
                 </div>
 
-                <!-- Colors Section -->
-                <!-- <div class="filter-section">
-				<h3 class="filter-title">Colors</h3>
-				<div class="color-options">
-					<% const colors = ['#000000', '#4272d7', '#b3b3b3', '#00ad5f', '#fa4251', '#ffffff'] %>
-					<% const colorNames = ['Black', 'Blue', 'Grey', 'Green', 'Red', 'White'] %>
-					<% colors.forEach((color, index) => { %>
-						<div class="color-option" 
-							 style="background-color: <%- color %>;" 
-							 data-color="<%= colorNames[index] %>"
-							 title="<%= colorNames[index] %>">
-						</div>
-					<% }) %>
-				</div>
-			</div> -->
             </aside>
 
             <!-- Main Content -->
@@ -176,6 +161,7 @@
                                                     <p class="card-price">Rs. <%= Math.floor(product.originalPrice) %>
                                                     </p>
                                                     <% } %>
+                                            <% if (product.outOfStock) { %><p class="text-danger">Out of stock</p><% } %>
                                         </div>
                                     </div>
                                 </div>
@@ -317,6 +303,7 @@
                                 ` : `
                                     <p class="card-price">Rs. ${Math.floor(product.originalPrice)}</p>
                                 `}
+                                ${product.outOfStock ? '<p class="text-danger">Out of stock</p>' : ''}
                             </div>
                         </div>
                     </div>

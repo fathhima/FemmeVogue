@@ -152,10 +152,6 @@
 										<div class="rs1-select2 bor8 bg0">
 											<select id="colorSelect" class="js-select2" name="color">
 												<option value="" selected disabled>Choose an option</option>
-												<option value="red">Red</option>
-												<option value="blue">Blue</option>
-												<option value="green">Green</option>
-												<option value="green">White</option>
 											</select>
 											<div class="dropDownSelect2"></div>
 										</div>
@@ -220,6 +216,7 @@
 							</p> <!-- Add description if available -->
 							<div class="price-wishlist">
 								<p class="card-price"><%= product.finalPrice == null ? "Price unavailable" : `Rs. ${product.finalPrice.toFixed(2)}` %></p>
+                                <% if (product.outOfStock) { %><p class="text-danger">Out of stock</p><% } %>
 							</div>
 						</div>
 					</a>
@@ -230,263 +227,92 @@
 		<br>
 		<br>
 
-		<script>
-			document.addEventListener('DOMContentLoaded', function () {
-				const sizeSelect = document.getElementById('sizeSelect');
-				const colorSelect = document.getElementById('colorSelect');
-				const originalPriceElement = document.getElementById('originalPrice');
-				const productPrice = document.getElementById('productPrice');
-				const offerDetails = document.getElementById('offerDetails');
-				const offerDescription = offerDetails.querySelector('.offer-description');
-				const stockMessage = document.getElementById('stockMessage');
-				const addToCartBtn = document.getElementById('addToCartBtn');
-				const slickSlider = document.querySelector('.slick3');
-				const quantityInput = document.querySelector('.num-product');
-				const incrementBtn = document.querySelector('.btn-num-product-up');
-				const decrementBtn = document.querySelector('.btn-num-product-down');
-
-				// Product variants data with offers
-				let variants;
-				try {
-					const variantsJSON = '<%- JSON.stringify(variants) %>';
-					variants = JSON.parse(variantsJSON);
-				} catch (error) {
-					console.error('Error parsing variants:', error);
-				}
-
-				// Save quantity to localStorage
-				function saveQuantityToLocalStorage() {
-					localStorage.setItem('selectedQuantity', quantityInput.value);
-				}
-
-				function updateProductInfo() {
-					const selectedSize = sizeSelect.value;
-					const selectedColor = colorSelect.value;
-
-					if (selectedSize && selectedColor) {
-						const selectedVariant = variants.find(v => v.size === selectedSize && v.color === selectedColor);
-
-						if (selectedVariant) {
-							// Pricing logic with offer system
-							if (selectedVariant.hasOffer) {
-								// Original price with strikethrough
-								originalPriceElement.textContent = `Rs.${selectedVariant.originalPrice}`;
-								originalPriceElement.style.display = 'inline';
-
-								// Discounted price
-								productPrice.textContent = `Rs.${selectedVariant.finalPrice}`;
-
-								// Offer details
-								offerDetails.style.display = 'block';
-								const discountPercentage = Math.round((selectedVariant.discountAmount / selectedVariant.originalPrice) * 100);
-								offerDescription.textContent = `Save ${discountPercentage}% (Rs.${selectedVariant.discountAmount})`;
-							} else {
-								// No offer - regular pricing
-								originalPriceElement.style.display = 'none';
-								productPrice.textContent = `Rs.${selectedVariant.price}`;
-								offerDetails.style.display = 'none';
-							}
-
-							// Stock message and button logic
-							if (selectedVariant.stock > 10) {
-								stockMessage.textContent = 'In Stock';
-								addToCartBtn.textContent = 'Add to Cart';
-								addToCartBtn.disabled = false;
-							} else if (selectedVariant.stock <= 10 && selectedVariant.stock > 0) {
-								stockMessage.textContent = `Only ${selectedVariant.stock} left`;
-								addToCartBtn.textContent = 'Add to Cart';
-								addToCartBtn.disabled = false;
-							} else {
-								stockMessage.textContent = 'Out of Stock';
-								addToCartBtn.textContent = 'Out of Stock';
-								addToCartBtn.disabled = true;
-							}
-
-							// Image update logic
-							const imageIndex = ['red', 'blue', 'green'].indexOf(selectedColor.toLowerCase());
-							if (imageIndex !== -1 && slickSlider && typeof $(slickSlider).slick === 'function') {
-								$(slickSlider).slick('slickGoTo', imageIndex);
-							}
-
-							// Save selections to local storage
-							localStorage.setItem('selectedSize', selectedSize);
-							localStorage.setItem('selectedColor', selectedColor);
-						} else {
-							console.log('No matching variant found for size:', selectedSize, 'and color:', selectedColor);
-						}
-					} else {
-						console.log('Size or color not selected');
-					}
-				}
-
-				// Populate size and color dropdowns
-				function populateDropdowns() {
-					const sizes = [...new Set(variants.map(v => v.size))];
-					const colors = [...new Set(variants.map(v => v.color))];
-
-					// Clear existing options first
-					sizeSelect.innerHTML = '<option value="" selected disabled>Choose an option</option>';
-					colorSelect.innerHTML = '<option value="" selected disabled>Choose an option</option>';
-
-					sizes.forEach(size => {
-						const option = document.createElement('option');
-						option.value = size;
-						option.textContent = size;
-						sizeSelect.appendChild(option);
-					});
-
-					colors.forEach(color => {
-						const option = document.createElement('option');
-						option.value = color;
-						option.textContent = color;
-						colorSelect.appendChild(option);
-					});
-				}
-
-				// Update quantity on button clicks and save to localStorage
-				incrementBtn.addEventListener('click', function () {
-					quantityInput.value = parseInt(quantityInput.value) + 1;
-					saveQuantityToLocalStorage();
-				});
-
-				decrementBtn.addEventListener('click', function () {
-					if (parseInt(quantityInput.value) > 1) {
-						quantityInput.value = parseInt(quantityInput.value) - 1;
-						saveQuantityToLocalStorage();
-					}
-				});
-
-				function saveQuantityToLocalStorage() {
-					localStorage.setItem('selectedQuantity', quantityInput.value);
-				}
-
-				// Initialize page and restore selections
-				if (variants && variants.length > 0) {
-					populateDropdowns();
-
-					$(document).ready(function () {
-						// Initialize Select2
-						$('.js-select2').select2();
-
-						// Listen for Select2 change events
-						$('#sizeSelect').on('select2:select', function (e) {
-							updateProductInfo();
-						});
-
-						$('#colorSelect').on('select2:select', function (e) {
-							updateProductInfo();
-						});
-
-						// Retrieve saved selections from local storage
-						const savedSize = localStorage.getItem('selectedSize');
-						const savedColor = localStorage.getItem('selectedColor');
-						const savedQuantity = localStorage.getItem('selectedQuantity');
-
-						if (savedSize && savedColor) {
-							sizeSelect.value = savedSize;
-							colorSelect.value = savedColor;
-						} else if (variants[0]) {
-							// If no saved selections, use the first variant
-							sizeSelect.value = variants[0].size;
-							colorSelect.value = variants[0].color;
-						}
-
-						if (savedQuantity) {
-							quantityInput.value = savedQuantity;
-						}
-
-						// Trigger Select2 update
-						$(sizeSelect).trigger('change');
-						$(colorSelect).trigger('change');
-
-						// Update product info
-						updateProductInfo();
-					});
-				} else {
-					console.error('No variants data available');
-				}
-
-				addToCartBtn.addEventListener('click', async function (e) {
-					e.preventDefault();
-
-					try {
-						const selectedSize = sizeSelect.value;
-						const selectedColor = colorSelect.value;
-						const quantity = parseInt(quantityInput.value);
-
-						// Input validation
-						if (!selectedSize || !selectedColor) {
-							throw new Error('Please select size and color');
-						}
-
-						if (!quantity || quantity < 1) {
-							throw new Error('Please enter a valid quantity');
-						}
-
-						// Get the selected variant
-						const selectedVariant = variants.find(v =>
-							v.size === selectedSize && v.color === selectedColor
-						);
-
-						if (!selectedVariant) {
-							throw new Error('Selected variant not found');
-						}
-
-						if (quantity > selectedVariant.stock) {
-							throw new Error('Selected quantity is not available in stock');
-						}
-
-						// Disable button and show loading state
-						addToCartBtn.disabled = true;
-						addToCartBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Adding...';
-
-						// Make the request
-						const response = await axios.post('/add-to-cart', {
-							productId: selectedVariant.product,
-							variantId: selectedVariant._id,
-							quantity: quantity,
-							price: selectedVariant.price,
-						});
-
-						if (response.data.success) {
-							window.refreshCartCount?.();
-							// Show success message
-							Swal.fire({
-								icon: 'success',
-								title: 'Success',
-								text: 'Product added to cart successfully!',
-								showConfirmButton: true,
-								confirmButtonText: 'View Cart',
-								showCancelButton: true,
-								cancelButtonText: 'Continue Shopping'
-							}).then((result) => {
-								if (result.isConfirmed) {
-									window.location.href = '/cart';
-								}
-							});
-
-
-							// Clear localStorage
-							localStorage.removeItem('selectedSize');
-							localStorage.removeItem('selectedColor');
-							localStorage.removeItem('selectedQuantity');
-						}
-
-					} catch (error) {
-						console.error('Error:', error);
-						Swal.fire({
-							icon: 'error',
-							title: 'Error',
-							text: error.response?.data?.message || error.message || 'An error occurred while adding to cart'
-						});
-					} finally {
-						// Reset button state
-						addToCartBtn.disabled = false;
-						addToCartBtn.innerHTML = 'Add to Cart';
-					}
-				});
-			})
-</script>
+        <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                const variants = <%- JSON.stringify(variants).replace(/</g, '\\u003c') %>;
+                const galleries = <%- JSON.stringify(Products.colorImages || []).replace(/</g, '\\u003c') %>;
+                const fallbackImages = <%- JSON.stringify(Products.image || []).replace(/</g, '\\u003c') %>;
+                const productId = <%- JSON.stringify(String(Products._id)) %>;
+                const size = document.getElementById('sizeSelect');
+                const color = document.getElementById('colorSelect');
+                const quantity = document.querySelector('.num-product');
+                const button = document.getElementById('addToCartBtn');
+                const price = document.getElementById('productPrice');
+                const originalPrice = document.getElementById('originalPrice');
+                const offer = document.getElementById('offerDetails');
+                const stock = document.getElementById('stockMessage');
+                const slider = $('.slick3');
+                let shownColor = null;
+                const sameColor = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+                const selected = () => variants.find(v => sameColor(v.color, color.value) && v.size === size.value);
+                function option(value, label, disabled = false) {
+                    const el = document.createElement('option'); el.value = value; el.textContent = label; el.disabled = disabled; return el;
+                }
+                function showGallery(colorName) {
+                    if (shownColor === colorName) return;
+                    shownColor = colorName;
+                    const gallery = galleries.find(g => sameColor(g.color, colorName));
+                    const images = gallery?.images?.length ? gallery.images : fallbackImages;
+                    if (slider.hasClass('slick-initialized')) slider.slick('unslick');
+                    slider.empty();
+                    images.forEach((path, index) => {
+                        const slide = document.createElement('div'); slide.className = 'item-slick3'; slide.dataset.thumb = '/' + path;
+                        const wrap = document.createElement('div'); wrap.className = 'wrap-pic-w pos-relative';
+                        const zoom = document.createElement('div'); zoom.className = 'imageZoom';
+                        const img = document.createElement('img'); img.src = '/' + path; img.alt = `${colorName || 'Product'} photo ${index + 1}`; img.style.width = '100%';
+                        zoom.style.setProperty('--zoom-url', `url("/${path}")`); zoom.appendChild(img); wrap.appendChild(zoom); slide.appendChild(wrap); slider.append(slide);
+                    });
+                    if (images.length) slider.slick({ slidesToShow: 1, slidesToScroll: 1, fade: true, infinite: true, autoplay: false, arrows: true,
+                        appendArrows: $('.wrap-slick3-arrows'), prevArrow: '<button class="arrow-slick3 prev-slick3"><i class="fa fa-angle-left"></i></button>', nextArrow: '<button class="arrow-slick3 next-slick3"><i class="fa fa-angle-right"></i></button>',
+                        dots: true, appendDots: $('.wrap-slick3-dots'), dotsClass: 'slick3-dots', customPaging: (slick, i) => '<img src="' + $(slick.$slides[i]).data('thumb') + '"><div class="slick3-dot-overlay"></div>' });
+                }
+                function update() {
+                    const v = selected();
+                    originalPrice.style.display = v?.hasOffer ? 'inline' : 'none';
+                    originalPrice.textContent = v?.hasOffer ? `Rs. ${v.originalPrice}` : '';
+                    price.textContent = v ? `Rs. ${v.hasOffer ? v.finalPrice : v.price}` : 'Price unavailable';
+                    offer.style.display = v?.hasOffer ? 'block' : 'none';
+                    offer.querySelector('.offer-description').textContent = v?.hasOffer ? `Save Rs. ${v.discountAmount}` : '';
+                    const available = v && v.stock > 0;
+                    stock.textContent = !v ? 'No variant available' : !available ? 'Out of Stock' : v.stock <= 10 ? `Only ${v.stock} left` : 'In Stock';
+                    button.disabled = !available; button.textContent = available ? 'Add to Cart' : 'Out of Stock';
+                    showGallery(color.value);
+                }
+                function updateSizes(preferred) {
+                    const choices = variants.filter(v => sameColor(v.color, color.value));
+                    size.replaceChildren();
+                    choices.forEach(v => size.appendChild(option(v.size, v.size + (v.stock > 0 ? '' : ' (Out of stock)'), v.stock <= 0)));
+                    const chosen = choices.find(v => v.size === preferred && v.stock > 0) || choices.find(v => v.stock > 0) || choices[0];
+                    size.value = chosen?.size || ''; $(size).trigger('change.select2');
+                    quantity.value = 1; update();
+                }
+                const colors = [...new Set(variants.map(v => v.color))];
+                color.replaceChildren(); colors.forEach(c => color.appendChild(option(c, c)));
+                const initial = variants.find(v => v.stock > 0) || variants[0];
+                if (initial) color.value = initial.color;
+                $(color).trigger('change.select2');
+                $(color).on('change', () => updateSizes(size.value));
+                $(size).on('change', update);
+                updateSizes(initial?.size);
+                document.querySelector('.btn-num-product-up').addEventListener('click', () => { quantity.value = Math.max(1, Number(quantity.value) || 1) + 1; });
+                document.querySelector('.btn-num-product-down').addEventListener('click', () => { quantity.value = Math.max(1, (Number(quantity.value) || 1) - 1); });
+                button.addEventListener('click', async function () {
+                    const v = selected(), count = Number(quantity.value);
+                    if (!v || v.stock <= 0 || !Number.isInteger(count) || count < 1 || count > v.stock) {
+                        return Swal.fire({ icon: 'error', title: 'Unavailable', text: 'Select an available variant and quantity.' });
+                    }
+                    button.disabled = true; button.textContent = 'Adding...';
+                    try {
+                        const response = await axios.post('/add-to-cart', { productId, variantId: v._id, quantity: count });
+                        if (!response.data.success) throw new Error(response.data.message || 'Could not add to cart.');
+                        window.refreshCartCount?.();
+                        const result = await Swal.fire({ icon: 'success', title: 'Added to cart', showCancelButton: true, confirmButtonText: 'View Cart', cancelButtonText: 'Continue Shopping' });
+                        if (result.isConfirmed) window.location.href = '/cart';
+                    } catch (error) { Swal.fire({ icon: 'error', title: 'Error', text: error.response?.data?.message || error.message }); }
+                    finally { update(); }
+                });
+            });
+        </script>
 
 
 		<!-- Footer -->

@@ -4,9 +4,11 @@ const admin = require("../controller/adminController/admin");
 const Admin = require('../controller/adminController/offer')
 const Coupon = require('../controller/adminController/coupon')
 const dashboard = require('../controller/adminController/dashboard')
+const colors = require('../controller/adminController/colors');
 const { checkSession, isLogin } = require("../middlewares/adminAuth");
 const multer = require("multer");
 const path = require("path");
+const { randomUUID } = require("crypto");
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
 
 const storage = multer.diskStorage({
@@ -16,7 +18,7 @@ const storage = multer.diskStorage({
   filename: (req, file, cb) => {
     cb(
       null,
-      file.fieldname + "-" + Date.now() + path.extname(file.originalname)
+      file.fieldname + "-" + randomUUID() + path.extname(file.originalname)
     );
   },
 });
@@ -64,6 +66,8 @@ router.patch("/categories/edit/:categoryId",checkSession, admin.categoriesEdit);
 router.patch("/categories/toggle/:categoryId",checkSession, admin.listUnlist);
 
 router.get("/products",checkSession, admin.products);
+router.post('/colors', checkSession, colors.create);
+router.patch('/colors/:id/status', checkSession, colors.setArchived);
 
 router.post(
   "/products/add",
@@ -72,6 +76,7 @@ router.post(
     { name: "image1", maxCount: 1 },
     { name: "image2", maxCount: 1 },
     { name: "image3", maxCount: 1 },
+    { name: "colorImages", maxCount: 30 },
   ]),
   admin.productsAdd
 );
@@ -79,7 +84,7 @@ router.post(
 router.patch(
   "/products/update/:productId",
   checkSession,
-  upload.fields([{ name: "image1" }, { name: "image2" }, { name: "image3" }]),
+  upload.fields([{ name: "image1", maxCount: 1 }, { name: "image2", maxCount: 1 }, { name: "image3", maxCount: 1 }, { name: "colorImages", maxCount: 30 }]),
   admin.productsUpdate
 );
 

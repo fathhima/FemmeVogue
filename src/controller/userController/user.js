@@ -10,10 +10,16 @@ const nodemailer = require("nodemailer");
 const products = require("../../models/products");
 const categories = require("../../models/categories");
 const productVariant = require('../../models/productVarients')
-const { calculateFinalPrice, getApplicableOffers } = require('../../utils/offer')
+const { getApplicableOffers, priceWithOffers } = require('../../utils/offer')
 const { BCRYPT_SALT_ROUNDS } = require('../../config/constants');
-const { matchesPriceRanges, sortCatalog } = require('../../utils/catalog');
+const { catalogPrice, matchesPriceRanges, sortCatalog } = require('../../utils/catalog');
 const OTP_EXPIRATION_MS = 60 * 1000;
+
+async function productCatalogPrice(product) {
+  const offers = await getApplicableOffers(product, product.category);
+  return catalogPrice(product.variants, offers);
+}
+
 
 let transporter = nodemailer.createTransport({
   service: "gmail",
@@ -62,19 +68,7 @@ const homePage = async (req, res) => {
     // Optimize price calculation with bulk processing
     const processedProducts = await Promise.all(
       trendingProducts.map(async (product) => {
-        const variant = product.variants[0]?.price;
-        if (!variant) {
-          return {
-            ...product,
-            finalPrice: 0,
-            originalPrice: 0,
-            hasOffer: false,
-            discountAmount: 0
-          };
-        }
-
-        // Single calculation method
-        const priceInfo = await calculateFinalPrice(product, variant);
+        const priceInfo = await productCatalogPrice(product);
         return {
           ...product,
           ...priceInfo,
@@ -427,8 +421,7 @@ const shop = async (req, res) => {
       products.distinct('brandName', { isDeleted: false })
     ]);
     let processed = await Promise.all(items.filter(item => item.category).map(async item => {
-      const variant = item.variants[0];
-      const price = variant ? await calculateFinalPrice(item, variant) : { originalPrice: null, finalPrice: null, discountAmount: 0, hasOffer: false };
+      const price = await productCatalogPrice(item);
       return { ...item, ...price, image: item.image || [] };
     }));
     const ranges = split(priceRange);
@@ -500,7 +493,7 @@ const detail = async (req, res) => {
         match: { isDeleted: false }
       });
 
-    if (!product) {
+    if (!product || product.isDeleted || !product.category || product.category.isDeleted) {
       return res.status(404).send("Product not found");
     }
 
@@ -515,8 +508,7 @@ const detail = async (req, res) => {
       isDeleted: false
     }).populate('category').populate({ path: 'variants', match: { isDeleted: false } }).limit(4).lean();
     const relatedProducts = await Promise.all(related.map(async (item) => {
-      const variant = item.variants[0];
-      return { ...item, ...(variant ? await calculateFinalPrice(item, variant) : { finalPrice: null }) };
+      return { ...item, ...await productCatalogPrice(item) };
     }));
 
     // Get applicable offers for the product
@@ -524,7 +516,7 @@ const detail = async (req, res) => {
 
     // Calculate prices with offers for each variant
     const variantsWithOffers = await Promise.all(product.variants.map(async (variant) => {
-      const priceDetails = await calculateFinalPrice(product, variant);
+      const priceDetails = priceWithOffers(variant, offers);
       return {
         ...variant.toObject(),
         originalPrice: priceDetails.originalPrice,

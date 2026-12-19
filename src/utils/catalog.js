@@ -23,4 +23,15 @@ const sortCatalog = (items, sort) => {
   });
 };
 
-module.exports = { matchesPriceRanges, sortCatalog };
+const { priceWithOffers } = require('./offer');
+
+const catalogPrice = (variants, offers) => {
+  const active = (variants || []).filter(variant => !variant.isDeleted);
+  const available = active.filter(variant => variant.stock > 0);
+  const candidates = available.length ? available : active;
+  if (!candidates.length) return { originalPrice: null, finalPrice: null, discountAmount: 0, hasOffer: false, outOfStock: true };
+  const prices = candidates.map(variant => priceWithOffers(variant, offers));
+  const lowest = prices.reduce((best, current) => current.finalPrice < best.finalPrice ? current : best);
+  return { ...lowest, outOfStock: !available.length };
+};
+module.exports = { catalogPrice, matchesPriceRanges, sortCatalog };

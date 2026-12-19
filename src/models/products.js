@@ -17,6 +17,10 @@ const productSchema = new mongoose.Schema({
         required: true, 
         trim: true,     
     },
+    colorImages: [{
+        color: { type: String, required: true, trim: true },
+        images: { type: [String], default: [] }
+    }],
     description: {
         type: String,
         trim: true,     

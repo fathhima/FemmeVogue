@@ -5,6 +5,9 @@ const User = require("../../models/user");
 const Category = require("../../models/categories");
 const Products = require("../../models/products");
 const productVariant = require("../../models/productVarients");
+const Color = require('../../models/color');
+const { initializeColors } = require('./colors');
+const { normalizeColorName } = require('../../utils/colors');
 const Orders = require("../../models/order");
 const Wallet = require('../../models/wallet')
 const { validateSignUpData } = require("../../utils/validation");
@@ -156,6 +159,7 @@ const listUnlist = async (req, res) => {
 
 const products = async (req, res) => {
   try {
+    await initializeColors();
     const page = parseInt(req.query.page) || 1
     const limit = 4
     const skip = (page - 1) * limit
@@ -170,7 +174,7 @@ const products = async (req, res) => {
         match: { isDeleted: false },
       }).skip(skip).limit(limit).sort({createdAt: -1})
 
-    const categories = await Category.find({});
+    const [categories, colors] = await Promise.all([Category.find({}), Color.find().sort({ name: 1 }).lean()]);
 
     const productsWithVariants = await Promise.all(
       products.map(async (product) => {
@@ -183,6 +187,7 @@ const products = async (req, res) => {
     );
     res.render("admin/products", {
       categories,
+      colors,
       products: productsWithVariants,
       currentPage: page,
       limit,
@@ -198,137 +203,96 @@ const products = async (req, res) => {
   }
 };
 
-const productsAdd = async (req, res) => {
-  try {
-    const { brandName, description, category, size, price, stock, variants } =
-      req.body;
+const { parseProductVariants, mergeColorImages } = require('../../utils/productVariants');
 
-    const parsedVariants = JSON.parse(variants);
-
-    const image1 = path.join("uploads", req.files["image1"][0].filename);
-    const image2 = path.join("uploads", req.files["image2"][0].filename);
-    const image3 = path.join("uploads", req.files["image3"][0].filename);
-
-    const newProduct = new Products({
-      brandName,
-      description,
-      category,
-      size,
-      price,
-      stock,
-      image: [image1, image2, image3],
-    });
-
-    const savedProduct = await newProduct.save();
-
-    const savedVariants = await Promise.all(
-      parsedVariants.map(async (variant) => {
-        const newVariant = new productVariant({
-          product: savedProduct._id,
-          size: variant.size,
-          color: variant.color,
-          price: variant.price,
-          stock: variant.stock,
-        });
-        return await newVariant.save();
-      })
-    );
-
-    savedProduct.variants = savedVariants.map((variant) => variant._id);
-    await savedProduct.save();
-
-    res.status(201).json({
-      success: true,
-      message: "Product added successfully",
-      product: savedProduct,
-      categories: categories,
-    });
-  } catch (error) {
-    console.error("Error adding product:", error);
-    res.status(500).json({
-      success: false,
-      message: "Failed to add product",
-      error: error.message,
-    });
+async function validateNewVariantColors(variants) {
+  const newVariants = variants.filter(v => !v._id);
+  const keys = newVariants.map(v => normalizeColorName(v.color).key);
+  const colors = await Color.find({ key: { $in: keys }, isArchived: false }).lean();
+  const byKey = new Map(colors.map(color => [color.key, color.name]));
+  for (const variant of newVariants) {
+    const name = byKey.get(normalizeColorName(variant.color).key);
+    if (!name) throw new Error(`Color ${variant.color} is unavailable. Add or restore it before using it.`);
+    variant.color = name;
   }
+}
+
+async function removeUploadedFiles(req) {
+  const fs = require('fs/promises');
+  await Promise.all(Object.values(req.files || {}).flat().map(file => fs.unlink(file.path).catch(() => {})));
+}
+
+const productsAdd = async (req, res) => {
+  let session;
+  try {
+    const { brandName, description, category } = req.body;
+    const variants = parseProductVariants(req.body.variants);
+    if (variants.some(v => v._id)) throw new Error('New products cannot use existing variants.');
+    await initializeColors();
+    await validateNewVariantColors(variants);
+    if (!brandName?.trim() || !description?.trim() || !category || !await Category.exists({ _id: category })) throw new Error('Enter valid product details and category.');
+    const colorImages = mergeColorImages(req, [], variants, new Set(variants.map(v => v.color.toLowerCase())));
+    const images = ['image1', 'image2', 'image3'].map(key => req.files?.[key]?.[0]).filter(Boolean).map(file => `uploads/${file.filename}`);
+    if (!images.length) images.push(...colorImages[0].images.slice(0, 3));
+    session = await Products.db.startSession();
+    let createdProduct;
+    await session.withTransaction(async () => {
+      [createdProduct] = await Products.create([{ brandName, description, category, image: images, colorImages }], { session });
+      const savedVariants = await productVariant.insertMany(variants.map(({ _id, ...v }) => ({ ...v, product: createdProduct._id })), { session });
+      createdProduct.variants = savedVariants.map(v => v._id);
+      await createdProduct.save({ session });
+    });
+    return res.status(201).json({ success: true, message: 'Product added successfully', product: createdProduct });
+  } catch (error) {
+    await removeUploadedFiles(req);
+    console.error('Error adding product:', error.message);
+    return res.status(400).json({ success: false, message: error.message || 'Failed to add product.' });
+  } finally { if (session) await session.endSession(); }
 };
 
 const productsUpdate = async (req, res) => {
-  const productId = req.params.productId;
+  let session;
   try {
-    const updates = req.body;
-
-    if (req.files) {
-      const existingProduct = await Products.findById(productId);
-      const imagePaths = [...existingProduct.image];
-      if (req.files.image1) {
-        imagePaths[0] = `uploads/${req.files.image1[0].filename}`;
-      }
-      if (req.files.image2) {
-        imagePaths[1] = `uploads/${req.files.image2[0].filename}`;
-      }
-      if (req.files.image3) {
-        imagePaths[2] = `uploads/${req.files.image3[0].filename}`;
-      }
-      updates.image = imagePaths;
+    const product = await Products.findById(req.params.productId);
+    if (!product) { await removeUploadedFiles(req); return res.status(404).json({ success: false, message: 'Product not found.' }); }
+    const variants = parseProductVariants(req.body.variants);
+    if (!req.body.brandName?.trim() || !req.body.description?.trim() || !await Category.exists({ _id: req.body.category })) throw new Error('Enter valid product details and category.');
+    const current = await productVariant.find({ product: product._id, isDeleted: false });
+    const byId = new Map(current.map(v => [String(v._id), v]));
+    for (const v of variants) if (v._id) {
+      const old = byId.get(String(v._id));
+      if (!old) throw new Error('A variant does not belong to this product. Refresh and try again.');
+      if (old.size.toUpperCase() !== v.size || old.color.toLowerCase() !== v.color.toLowerCase()) throw new Error('To change a variant size or color, remove it and add a new variant.');
     }
-
-    if (updates.variants) {
-      const variants = JSON.parse(updates.variants);
-      const variantIds = [];
-
-      for (let variant of variants) {
-        if (variant._id) {
-          await productVariant.findByIdAndUpdate(variant._id, variant, {
-            new: true,
-          });
-          variantIds.push(variant._id);
+    await initializeColors();
+    await validateNewVariantColors(variants);
+    const currentColors = new Set(current.map(v => v.color.toLowerCase()));
+    const newColors = new Set(variants.map(v => v.color.toLowerCase()).filter(c => !currentColors.has(c)));
+    const colorImages = mergeColorImages(req, product.colorImages, variants, newColors);
+    session = await Products.db.startSession();
+    await session.withTransaction(async () => {
+      const ids = [];
+      for (const v of variants) {
+        if (v._id) {
+          await productVariant.updateOne({ _id: v._id, product: product._id }, { $set: { price: v.price, stock: v.stock } }, { runValidators: true, session });
+          ids.push(v._id);
         } else {
-          const newVariant = new productVariant({
-            product: productId,
-            size: variant.size,
-            color: variant.color,
-            price: variant.price,
-            stock: variant.stock,
-          });
-          const savedVariant = await newVariant.save();
-          variantIds.push(savedVariant._id);
+          const [created] = await productVariant.create([{ product: product._id, size: v.size, color: v.color, price: v.price, stock: v.stock }], { session });
+          ids.push(created._id);
         }
       }
-      await productVariant.deleteMany({
-        product: productId,
-        _id: { $nin: variantIds },
-      });
-
-      updates.variants = variantIds;
-    }
-
-    const updatedProduct = await Products.findByIdAndUpdate(
-      productId,
-      { $set: updates },
-      { new: true }
-    );
-
-    if (!updatedProduct) {
-      return res.status(404).json({
-        success: false,
-        message: "Product not found",
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      message: "Product updated successfully",
-      product: updatedProduct,
+      await productVariant.updateMany({ product: product._id, _id: { $nin: ids }, isDeleted: false }, { $set: { isDeleted: true } }, { session });
+      const images = [...product.image];
+      ['image1', 'image2', 'image3'].forEach((key, i) => { if (req.files?.[key]?.[0]) images[i] = `uploads/${req.files[key][0].filename}`; });
+      product.set({ brandName: req.body.brandName, description: req.body.description, category: req.body.category, variants: ids, image: images, colorImages });
+      await product.save({ session });
     });
+    return res.json({ success: true, message: 'Product updated successfully', product });
   } catch (error) {
-    console.error("Error updating product:", error);
-    res.status(500).json({
-      success: false,
-      message: "Failed to update product",
-      error: error.message,
-    });
-  }
+    console.error('Error updating product:', error.message);
+    await removeUploadedFiles(req);
+    return res.status(400).json({ success: false, message: error.message || 'Failed to update product.' });
+  } finally { if (session) await session.endSession(); }
 };
 
 const productListUnlist = async (req, res) => {

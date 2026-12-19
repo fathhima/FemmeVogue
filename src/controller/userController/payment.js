@@ -159,9 +159,9 @@ const placeOrderCod = async (req, res) => {
       cart.map(async (cartItem) => {
         const variant = await ProductVariant.findById(cartItem.variantId);
 
-        if (!variant || variant.stock < cartItem.quantity) {
+        if (!variant || variant.isDeleted || !cartItem.productId || cartItem.productId.isDeleted || !cartItem.productId.category || cartItem.productId.category.isDeleted || String(variant.product) !== String(cartItem.productId._id) || variant.stock < cartItem.quantity) {
           throw new Error(
-            `${cartItem.productId.name} is out of stock or has insufficient quantity`
+            `${cartItem.productId?.brandName || 'This product'} is unavailable or has insufficient stock`
           );
         }
 
@@ -371,9 +371,9 @@ const placeOrderRazorPay = async (req, res) => {
       cart.map(async (cartItem) => {
         const variant = await ProductVariant.findById(cartItem.variantId);
 
-        if (!variant || variant.stock < cartItem.quantity) {
+        if (!variant || variant.isDeleted || !cartItem.productId || cartItem.productId.isDeleted || !cartItem.productId.category || cartItem.productId.category.isDeleted || String(variant.product) !== String(cartItem.productId._id) || variant.stock < cartItem.quantity) {
           throw new Error(
-            `${cartItem.productId.name} is out of stock or has insufficient quantity`
+            `${cartItem.productId?.brandName || 'This product'} is unavailable or has insufficient stock`
           );
         }
 
