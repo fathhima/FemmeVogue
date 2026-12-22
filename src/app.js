@@ -13,6 +13,9 @@ const flash = require("connect-flash");
 const productImageRoutes = require('./routes/productImages');
 const PORT = process.env.PORT || 3000;
 const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const isProduction = process.env.NODE_ENV === 'production';
+
+if (isProduction) app.set('trust proxy', 1);
 
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
@@ -29,6 +32,9 @@ app.use(
     }),
     cookie: {
       maxAge: SESSION_MAX_AGE_MS,
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: isProduction,
     },
   }),
 );
