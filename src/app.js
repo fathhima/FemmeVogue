@@ -10,12 +10,14 @@ const session = require("express-session");
 const MongoStore = require("connect-mongo");
 const passport = require("passport");
 const flash = require("connect-flash");
+const productImageRoutes = require('./routes/productImages');
 const PORT = process.env.PORT || 3000;
 const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 app.use(nocache());
+app.use('/uploads', productImageRoutes);
 
 app.use(
   session({

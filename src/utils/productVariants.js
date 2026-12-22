@@ -1,3 +1,4 @@
+const { imagePathForFile } = require('../config/productImages');
 // Each uploaded color photo has a matching color in the multipart manifest.
 function parseProductVariants(raw) {
   const variants = JSON.parse(raw || '[]');
@@ -26,7 +27,7 @@ function mergeColorImages(req, existing, variants, requiredColors) {
     const key = String(manifest[index] || '').trim().toLowerCase();
     if (!validColors.has(key)) throw new Error('A photo has an invalid color.');
     if (!replacements.has(key)) replacements.set(key, []);
-    replacements.get(key).push(`uploads/${file.filename}`);
+    replacements.get(key).push(imagePathForFile(file));
   });
   for (const [key, images] of replacements) galleries.set(key, { color: validColors.get(key), images });
   for (const key of requiredColors) if (!galleries.get(key)?.images.length) throw new Error(`Add photos for ${validColors.get(key)}.`);

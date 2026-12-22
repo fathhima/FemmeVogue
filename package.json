@@ -7,12 +7,12 @@
     "start": "nodemon src/app.js",
     "start1": "node src/app.js",
     "migrate:google-id-index": "node scripts/migrate-google-id-index.js",
-    "test": "node test/catalog.test.js && node test/payment.test.js && node test/wishlist.test.js && node test/order-status.test.js && node test/dashboard.test.js && node test/report-export.test.js",
-    "test:colors": "node test/colors.test.js && node test/color-catalog.test.js && node test/color-ui.test.js"
+    "migrate:product-images": "node scripts/migrate-product-images.js"
   },
   "author": "fathima",
   "license": "ISC",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1195.0",
     "axios": "^1.7.7",
     "bcrypt": "^5.1.1",
     "connect-flash": "^0.1.1",

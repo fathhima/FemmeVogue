@@ -218,9 +218,9 @@ async function validateNewVariantColors(variants) {
 }
 
 async function removeUploadedFiles(req) {
-  const fs = require('fs/promises');
-  await Promise.all(Object.values(req.files || {}).flat().map(file => fs.unlink(file.path).catch(() => {})));
+  await require('../../middlewares/productImages').cleanupUploads(req);
 }
+const { imagePathForFile } = require('../../config/productImages');
 
 const productsAdd = async (req, res) => {
   let session;
@@ -232,7 +232,7 @@ const productsAdd = async (req, res) => {
     await validateNewVariantColors(variants);
     if (!brandName?.trim() || !description?.trim() || !category || !await Category.exists({ _id: category })) throw new Error('Enter valid product details and category.');
     const colorImages = mergeColorImages(req, [], variants, new Set(variants.map(v => v.color.toLowerCase())));
-    const images = ['image1', 'image2', 'image3'].map(key => req.files?.[key]?.[0]).filter(Boolean).map(file => `uploads/${file.filename}`);
+    const images = ['image1', 'image2', 'image3'].map(key => req.files?.[key]?.[0]).filter(Boolean).map(imagePathForFile);
     if (!images.length) images.push(...colorImages[0].images.slice(0, 3));
     session = await Products.db.startSession();
     let createdProduct;
@@ -244,7 +244,9 @@ const productsAdd = async (req, res) => {
     });
     return res.status(201).json({ success: true, message: 'Product added successfully', product: createdProduct });
   } catch (error) {
-    await removeUploadedFiles(req);
+    // A commit with an unknown outcome may already reference these images.
+    if (!error.hasErrorLabel?.('UnknownTransactionCommitResult')) await removeUploadedFiles(req);
+    else console.error('Retaining uploaded images because product transaction outcome is unknown');
     console.error('Error adding product:', error.message);
     return res.status(400).json({ success: false, message: error.message || 'Failed to add product.' });
   } finally { if (session) await session.endSession(); }
@@ -283,14 +285,15 @@ const productsUpdate = async (req, res) => {
       }
       await productVariant.updateMany({ product: product._id, _id: { $nin: ids }, isDeleted: false }, { $set: { isDeleted: true } }, { session });
       const images = [...product.image];
-      ['image1', 'image2', 'image3'].forEach((key, i) => { if (req.files?.[key]?.[0]) images[i] = `uploads/${req.files[key][0].filename}`; });
+      ['image1', 'image2', 'image3'].forEach((key, i) => { if (req.files?.[key]?.[0]) images[i] = imagePathForFile(req.files[key][0]); });
       product.set({ brandName: req.body.brandName, description: req.body.description, category: req.body.category, variants: ids, image: images, colorImages });
       await product.save({ session });
     });
     return res.json({ success: true, message: 'Product updated successfully', product });
   } catch (error) {
     console.error('Error updating product:', error.message);
-    await removeUploadedFiles(req);
+    if (!error.hasErrorLabel?.('UnknownTransactionCommitResult')) await removeUploadedFiles(req);
+    else console.error('Retaining uploaded images because product transaction outcome is unknown');
     return res.status(400).json({ success: false, message: error.message || 'Failed to update product.' });
   } finally { if (session) await session.endSession(); }
 };

@@ -8,12 +8,14 @@ const colors = require('../controller/adminController/colors');
 const { checkSession, isLogin } = require("../middlewares/adminAuth");
 const multer = require("multer");
 const path = require("path");
+const os = require('os');
 const { randomUUID } = require("crypto");
+const { storeProductImages } = require('../middlewares/productImages');
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, "src/public/uploads/"); 
+    cb(null, os.tmpdir());
   },
   filename: (req, file, cb) => {
     cb(
@@ -24,14 +26,13 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
-  const filetypes = /jpeg|jpg|png/;
-  const extname = filetypes.test(path.extname(file.originalname).toLowerCase());
-  const mimetype = filetypes.test(file.mimetype);
+  const extname = ['.jpeg', '.jpg', '.png'].includes(path.extname(file.originalname).toLowerCase());
+  const mimetype = ['image/jpeg', 'image/png'].includes(file.mimetype);
 
   if (extname && mimetype) {
     cb(null, true);
   } else {
-    cb("Error: Images Only!", false);
+    cb(new Error("Only JPEG and PNG images are allowed"));
   }
 };
 
@@ -78,6 +79,7 @@ router.post(
     { name: "image3", maxCount: 1 },
     { name: "colorImages", maxCount: 30 },
   ]),
+  storeProductImages,
   admin.productsAdd
 );
 
@@ -85,6 +87,7 @@ router.patch(
   "/products/update/:productId",
   checkSession,
   upload.fields([{ name: "image1", maxCount: 1 }, { name: "image2", maxCount: 1 }, { name: "image3", maxCount: 1 }, { name: "colorImages", maxCount: 30 }]),
+  storeProductImages,
   admin.productsUpdate
 );
 
